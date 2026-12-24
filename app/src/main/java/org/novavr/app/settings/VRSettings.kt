@@ -85,6 +85,8 @@ data class VRSettings(
     val distortionScale: Float = 1f,
     /** The VR window leaves input focus with the game, so controllers work in it. */
     val gamepadMode: Boolean = true,
+    /** In games, leave the mouse to the game instead of drawing a pointer and turning clicks into taps. */
+    val directMouse: Boolean = false,
     /** Recentre automatically after looking away from the screen for a while. */
     val autoRecenter: Boolean = true,
     /** Highest YouTube resolution to play. */
@@ -175,6 +177,7 @@ class VRSettingsRepository(context: Context) {
             lensDistanceMm = if (prefs.contains(KEY_LENS_DISTANCE)) prefs.getFloat(KEY_LENS_DISTANCE, 0f) else null,
             distortionScale = prefs.getFloat(KEY_DISTORTION, defaults.distortionScale),
             gamepadMode = prefs.getBoolean(KEY_GAMEPAD, defaults.gamepadMode),
+            directMouse = prefs.getBoolean(KEY_DIRECT_MOUSE, defaults.directMouse),
             autoRecenter = prefs.getBoolean(KEY_AUTO_RECENTER, defaults.autoRecenter),
             maxVideoHeight = prefs.getInt(KEY_MAX_VIDEO, defaults.maxVideoHeight),
         ).sanitized()
@@ -201,6 +204,7 @@ class VRSettingsRepository(context: Context) {
             if (s.lensDistanceMm != null) putFloat(KEY_LENS_DISTANCE, s.lensDistanceMm) else remove(KEY_LENS_DISTANCE)
             putFloat(KEY_DISTORTION, s.distortionScale)
             putBoolean(KEY_GAMEPAD, s.gamepadMode)
+            putBoolean(KEY_DIRECT_MOUSE, s.directMouse)
             putBoolean(KEY_AUTO_RECENTER, s.autoRecenter)
             putInt(KEY_MAX_VIDEO, s.maxVideoHeight)
         }
@@ -230,6 +234,7 @@ class VRSettingsRepository(context: Context) {
         const val KEY_LENS_DISTANCE = "lens_distance_mm"
         const val KEY_DISTORTION = "distortion_scale"
         const val KEY_GAMEPAD = "gamepad_mode"
+        const val KEY_DIRECT_MOUSE = "direct_mouse"
         const val KEY_AUTO_RECENTER = "auto_recenter"
         const val KEY_MAX_VIDEO = "max_video_height"
     }

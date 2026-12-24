@@ -46,6 +46,7 @@ class LaptopPage(host: TheaterHost) : Page(host) {
             val y = 130f + i * 124f
             p.box(56f, y, 1168f, 108f, if (i == focus) Painter.CARD_FOCUS else Painter.CARD)
             if (i == focus) p.focusRing(56f, y, 1168f, 108f)
+            p.target(56f, y, 1168f, 108f, hover = { focus = i }) { focus = i; onPad(Pad.CONFIRM) }
             p.text(laptop.name, 92f, y + 68f, 42f, bold = true, maxWidth = 760f)
             val paired = pairings.token(laptop.id) != null
             p.text(

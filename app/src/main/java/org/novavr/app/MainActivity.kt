@@ -32,6 +32,8 @@ import org.novavr.app.mirror.MirrorStatus
 import org.novavr.app.mirror.ScreenMirrorService
 import org.novavr.app.mirror.rememberMirrorLauncher
 import org.novavr.app.pad.PadMappings
+import org.novavr.app.theater.GameApps
+import org.novavr.app.mirror.MirrorState
 import org.novavr.app.theater.TheaterActivity
 import org.novavr.app.ui.CalibrationScreen
 import org.novavr.app.ui.HomeScreen
@@ -72,7 +74,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun onAction(intent: Intent) {
-        if (intent.action == ACTION_START_GAME) gameRequested = true
+        if (intent.action == ACTION_START_GAME) {
+            ScreenMirrorService.requestedApp = intent.getStringExtra(EXTRA_PACKAGE)
+            gameRequested = true
+        }
     }
 
     @android.annotation.SuppressLint("RestrictedApi")
@@ -109,7 +114,10 @@ class MainActivity : ComponentActivity() {
                 Destination.HOME -> HomeScreen(
                     mirrorState = mirrorState,
                     onEnterVr = { startActivity(TheaterActivity.intent(this)) },
-                    onStartGame = mirrorLauncher::start,
+                    onStartGame = { packageName ->
+                        if (mirrorState is MirrorState.Active) startService(ScreenMirrorService.stopIntent(this))
+                        GameApps(this).choose(this, packageName)
+                    },
                     onReturnToGame = {
                         moveTaskToBack(true)
                         startService(ScreenMirrorService.showVrIntent(this))
@@ -150,5 +158,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_START_GAME = "org.shineview.app.START_GAME"
+        const val EXTRA_PACKAGE = "package"
     }
 }

@@ -4,6 +4,7 @@
  */
 package org.novavr.app.theater
 
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
@@ -21,6 +22,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import android.view.KeyEvent
 import org.novavr.app.pad.Pad
 import org.novavr.app.youtube.ChunkedDataSource
 import org.novavr.app.youtube.Playable
@@ -41,6 +43,7 @@ class YouTubePage(host: TheaterHost) : Page(host) {
     private var results: SearchResults? = null
     private var query: String? = null
     private var focus = -1 // -1 = search field
+    private var firstRow = 0
     private var message: String? = null
     private var job: Job? = null
 
@@ -60,6 +63,7 @@ class YouTubePage(host: TheaterHost) : Page(host) {
         val focusSearch = focus < 0
         p.box(56f, 28f, 1168f, 76f, if (focusSearch) Painter.CARD_FOCUS else Painter.CARD)
         if (focusSearch) p.focusRing(56f, 28f, 1168f, 76f)
+        p.target(56f, 28f, 1168f, 76f, hover = { focus = -1 }) { openKeyboard() }
         p.text(query ?: "Search YouTube", 88f, 80f, 40f, if (query == null) Painter.DIM else Painter.TEXT, maxWidth = 1100f)
         p.text("A  Play     X  Search     B  Back", 56f, 700f, 27f, Painter.DIM)
 
@@ -72,7 +76,9 @@ class YouTubePage(host: TheaterHost) : Page(host) {
             return
         }
         // Two rows of three, scrolled so the focused row stays visible.
-        val firstRow = (focus.coerceAtLeast(0) / COLUMNS - 1).coerceAtLeast(0)
+        // It only scrolls when it has to: hovering must not move the list.
+        val row = focus / COLUMNS
+        firstRow = if (focus < 0) 0 else firstRow.coerceIn((row - 1).coerceAtLeast(0), row)
         for (slot in 0 until COLUMNS * 2) {
             val i = firstRow * COLUMNS + slot
             val v = videos.getOrNull(i) ?: break
@@ -82,6 +88,7 @@ class YouTubePage(host: TheaterHost) : Page(host) {
                 p.box(x - 8, y - 4, 388f, 268f, Painter.CARD_FOCUS, 14f)
                 p.focusRing(x - 3, y + 1, 378f, 258f, 16f)
             }
+            p.target(x, y, 372f, 260f, hover = { focus = i }) { focus = i; onPad(Pad.CONFIRM) }
             p.box(x, y, 372f, 186f, Painter.CARD, 8f)
             YouTube.cachedThumbnail(v.thumbnail)?.let { p.bitmap(it, x, y, 372f, 186f) }
             if (v.seconds > 0) {
@@ -113,7 +120,20 @@ class YouTubePage(host: TheaterHost) : Page(host) {
         return true
     }
 
-    private fun openKeyboard() = host.push(KeyboardPage(host, "Search YouTube", onDone = ::search))
+    private fun openKeyboard(initial: String = "") =
+        host.push(KeyboardPage(host, "Search YouTube", initial = initial, onDone = ::search))
+
+    /** Typing starts a search right away. */
+    override fun onKey(event: KeyEvent): Boolean {
+        val typed = event.unicodeChar.takeIf { it > 0 && !event.isCtrlPressed }?.toChar()
+        if (typed == null || !typed.isLetterOrDigit()) return false
+        openKeyboard(typed.toString())
+        return true
+    }
+
+    override fun onClick() {
+        if (videos.isEmpty()) openKeyboard()
+    }
 
     private fun search(text: String) {
         query = text
@@ -181,6 +201,14 @@ class PlayerPage(host: TheaterHost, private val url: String, private var title: 
     private val job: Job
 
     override val showsContent = true
+
+    /** Without controls, draw no layer at all instead of an invisible one over the video. */
+    override val showsPanel: Boolean
+        get() {
+            val pl = player ?: return true
+            return error != null || !pl.playWhenReady || System.currentTimeMillis() <= controlsUntil ||
+                pl.playbackState == Player.STATE_BUFFERING || pl.playbackState == Player.STATE_ENDED
+        }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -314,6 +342,10 @@ class PlayerPage(host: TheaterHost, private val url: String, private var title: 
             val done = (pl.currentPosition.toFloat() / duration).coerceIn(0f, 1f)
             p.box(56f, 590f, 1168f, 14f, 0xFF4A5268.toInt(), 7f)
             p.box(56f, 590f, 1168f * done, 14f, Painter.ACCENT, 7f)
+            if (pl.isCurrentMediaItemSeekable) p.target(56f, 570f, 1168f, 54f) { at ->
+                pl.seekTo((duration * at).toLong())
+                showControls()
+            }
             p.text("${clock(pl.currentPosition)} / ${clock(duration)}", 56f, 648f, 30f)
         } else {
             p.text("Live", 56f, 648f, 30f, Painter.BAD)
@@ -346,6 +378,15 @@ class PlayerPage(host: TheaterHost, private val url: String, private var title: 
         showControls()
         return true
     }
+
+    override fun onClick() {
+        onPad(Pad.CONFIRM)
+    }
+
+    override fun onMouseMove() = showControls()
+
+    override fun onWheel(direction: Int) = host.activity.getSystemService(AudioManager::class.java)
+        .adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
 
     private fun seek(p: ExoPlayer, seconds: Int) {
         if (!p.isCurrentMediaItemSeekable) return

@@ -13,6 +13,9 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.InputDevice
 import android.view.KeyEvent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -35,15 +39,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.novavr.app.BuildConfig
 import org.novavr.app.R
 import org.novavr.app.input.accessibility.NovaAccessibilityService
@@ -51,6 +61,8 @@ import org.novavr.app.mirror.MirrorState
 import org.novavr.app.pad.Pad
 import org.novavr.app.pad.PadMappings
 import org.novavr.app.pad.isNintendoLayout
+import org.novavr.app.theater.GameApp
+import org.novavr.app.theater.GameApps
 import org.novavr.app.ui.theme.NovaColors
 
 @Composable
@@ -75,7 +87,7 @@ private fun rememberControllers(): List<InputDevice> {
 fun HomeScreen(
     mirrorState: MirrorState,
     onEnterVr: () -> Unit,
-    onStartGame: () -> Unit,
+    onStartGame: (packageName: String?) -> Unit,
     onReturnToGame: () -> Unit,
     onStopGame: () -> Unit,
     onDismissError: () -> Unit,
@@ -113,7 +125,8 @@ fun HomeScreen(
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             BigButton("Enter VR", "YouTube, laptop screen and menu", R.drawable.ic_vr, onEnterVr)
-            BigButton("Play a game in VR", "Choose “A single app”, then Lemuroid or GameHub", R.drawable.ic_cast, onStartGame)
+            BigButton("Play a game in VR", "Choose “A single app”, then your emulator", R.drawable.ic_cast) { onStartGame(null) }
+            GameRow(onStartGame)
             if (mirrorState is MirrorState.Failed) {
                 Text(mirrorState.message, color = NovaColors.Error, style = MaterialTheme.typography.bodyMedium)
                 TextButton(onClick = onDismissError) { Text("OK") }
@@ -144,6 +157,16 @@ fun HomeScreen(
             }
         }
 
+        SectionCard("Keyboard and mouse") {
+            Text(
+                "Pair them in the phone's Bluetooth settings or plug them in with a USB-C adapter.\n" +
+                    "• Menu: point and click, right-click = back, or arrows, Enter and Esc. Type to search.\n" +
+                    "• Games: typing goes straight to the game, clicks act as taps. The mouse needs “Controller shortcuts” below.\n" +
+                    "• In a game: Ctrl+Alt + R = recentre, + / − = size, ↑ / ↓ = distance, M = menu, C = direct mouse for PC games.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+
         SectionCard("Permissions for games") {
             Permission(
                 "Display over other apps", "Needed to show a game on the virtual screen.", overlayAllowed,
@@ -154,7 +177,7 @@ fun HomeScreen(
             }
             Permission(
                 "Controller shortcuts (recommended)",
-                "Lets the Home button recentre, resize and leave games. Without it, Home closes the game. In Accessibility, choose “ShineView controller shortcuts”. " +
+                "Lets the Home button recentre, resize and leave games, and a mouse click in them. Without it, Home closes the game. In Accessibility, choose “ShineView controller shortcuts”. " +
                     "If the switch is greyed out: App info → ⋮ → Allow restricted settings.",
                 shortcutsOn,
             ) { context.startActivity(NovaAccessibilityService.settingsIntent()) }
@@ -186,6 +209,28 @@ fun HomeScreen(
             style = MaterialTheme.typography.bodySmall,
             color = NovaColors.TextSecondary,
         )
+    }
+}
+
+/** Emulators and games on this phone, last played first. */
+@Composable
+private fun GameRow(onStart: (String) -> Unit) {
+    val context = LocalContext.current
+    val apps by produceState(emptyList<GameApp>()) {
+        value = withContext(Dispatchers.IO) { GameApps(context).installed() }
+    }
+    if (apps.isEmpty()) return
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+        apps.forEach { app ->
+            Column(
+                Modifier.width(88.dp).clip(MaterialTheme.shapes.medium)
+                    .clickable(onClickLabel = "Play in VR") { onStart(app.packageName) }.padding(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                app.icon?.let { Image(it.asImageBitmap(), contentDescription = null, Modifier.size(48.dp)) }
+                Text(app.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
 

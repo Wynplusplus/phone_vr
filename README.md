@@ -21,6 +21,29 @@ Needs Android 14+ for games; no Google Play Services.
 
 Looking away for about 3 seconds also recentres.
 
+## Games
+
+The Games page lists installed emulators and games, last played first. Pick one
+and confirm Android's sharing dialog on the phone ("A single app", then the
+first app shown). Lemuroid opens in its TV layout, made for controllers.
+
+Home and + (or Ctrl+Alt+M) opens the menu and pauses the game; **Resume**
+continues it without taking the phone out. X ends it. Locking the phone also
+ends the session.
+
+## Keyboard and mouse
+
+Pair them over Bluetooth or use a USB-C adapter.
+
+| | Menu and YouTube | In a game |
+|---|---|---|
+| Mouse | Point, click, wheel; right-click = back; middle = recentre | Clicks and drags act as touch, sent on release; right-click = back |
+| Keyboard | Arrows, Enter, Esc; just type to search | Goes straight to the game |
+
+In a game: Ctrl+Alt + R recentre, + / - size, Up / Down distance, M menu,
+C direct mouse (the game gets the real mouse; meant for PC games). The mouse
+needs "Controller shortcuts"; keys work without it.
+
 ## Laptop
 
 Run `laptop/shineview-laptop` (Linux, PipeWire, GStreamer), then open Laptop in

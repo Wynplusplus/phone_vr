@@ -10,7 +10,10 @@ import android.content.pm.ActivityInfo
 import android.graphics.PixelFormat
 import android.os.Build
 import android.view.Display
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -31,7 +34,9 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import org.novavr.app.BuildConfig
+import org.novavr.app.input.InputDeviceMonitor
 import org.novavr.app.input.NovaCommand
+import org.novavr.app.input.Shortcuts
 import org.novavr.app.input.VRInputController
 import org.novavr.app.input.accessibility.NovaAccessibilityService
 import org.novavr.app.pad.ChordAction
@@ -140,6 +145,7 @@ internal class VROverlayWindow(
             onCommand = { command -> onCommand(command, vrSession) },
             captureView = { root },
             onPassThroughChanged = ::setPassThrough,
+            gameHasFocus = gamepadMode,
         )
         vrSession = VRSession(
             context = context,
@@ -208,12 +214,32 @@ internal class VROverlayWindow(
                 }
             }
             val mappings = PadMappings(context)
+            val heldShortcuts = HashSet<Int>()
             NovaAccessibilityService.keyFilter = { event ->
-                chords.onKey(event.keyCode, mappings.map(event), event.action == KeyEvent.ACTION_DOWN)
+                val down = event.action == KeyEvent.ACTION_DOWN
+                val command = if (down && InputDeviceMonitor.isExternalKeyboard(event.device)) {
+                    Shortcuts.novaCommand(event.keyCode, event.metaState, settingsRepository.current.shortcutModifier)
+                } else null
+                when {
+                    command != null -> {
+                        heldShortcuts += event.keyCode
+                        if (event.repeatCount == 0) {
+                            // Turning the screen makes no sense for games: M is the menu here.
+                            when (command) {
+                                NovaCommand.TOGGLE_MODE -> onMenuRequested()
+                                NovaCommand.TOGGLE_CURSOR ->
+                                    settingsRepository.update { it.copy(directMouse = !it.directMouse) }
+                                else -> onCommand(command, vrSession)
+                            }
+                        }
+                        true
+                    }
+                    !down && heldShortcuts.remove(event.keyCode) -> true
+                    else -> chords.onKey(event.keyCode, mappings.map(event), down)
+                }
             }
-        } else {
-            inputController.start()
         }
+        inputController.start()
     }
 
     private fun onCommand(command: NovaCommand, vrSession: VRSession) {
@@ -314,6 +340,12 @@ internal class VROverlayWindow(
             isFocusable = true
             isFocusableInTouchMode = true
             setOnCapturedPointerListener { _, event -> input.onCapturedPointer(event) }
+            pointerIcon = PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL)
+        }
+
+        override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+            if (event.isFromSource(InputDevice.SOURCE_MOUSE)) input.onHover()
+            return super.dispatchGenericMotionEvent(event)
         }
 
         override fun onWindowFocusChanged(hasWindowFocus: Boolean) {

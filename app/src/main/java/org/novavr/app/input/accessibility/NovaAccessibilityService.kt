@@ -10,8 +10,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
+import android.os.Build
 import android.provider.Settings
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -55,6 +58,23 @@ class NovaAccessibilityService : AccessibilityService() {
 
     /** Controller shortcuts while a game is shown in VR; otherwise every key passes through. */
     override fun onKeyEvent(event: KeyEvent): Boolean = keyFilter?.invoke(event) ?: false
+
+    private var mouseListener: ((MotionEvent) -> Unit)? = null
+
+    /** Takes the mouse away from the rest of the system while [listener] is set (Android 14+). */
+    fun observeMouse(listener: ((MotionEvent) -> Unit)?) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        mouseListener = listener
+        val sources = if (listener != null) InputDevice.SOURCE_MOUSE else 0
+        val info = serviceInfo ?: return
+        if (info.motionEventSources == sources) return
+        info.motionEventSources = sources
+        serviceInfo = info
+    }
+
+    override fun onMotionEvent(event: MotionEvent) {
+        mouseListener?.invoke(event)
+    }
 
     /** Application windows of other apps, largest first. */
     private fun foreignAppWindows(): List<AccessibilityWindowInfo> =

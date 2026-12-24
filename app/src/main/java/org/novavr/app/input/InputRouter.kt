@@ -74,6 +74,13 @@ class InputRouter(
         }
         dx += event.x
         dy += event.y
+        return onPointer(event, dx, dy)
+    }
+
+    /** Handles mouse motion and buttons, however the motion was obtained. */
+    fun onPointer(event: MotionEvent, dx: Float, dy: Float): Boolean {
+        val s = settings()
+        if (event.actionMasked == MotionEvent.ACTION_SCROLL) return onCapturedPointer(event)
         if (dx != 0f || dy != 0f) {
             cursor.moveBy(dx * s.cursorSensitivity, dy * s.cursorSensitivity)
             cursor.setDockHover(dockIndex())

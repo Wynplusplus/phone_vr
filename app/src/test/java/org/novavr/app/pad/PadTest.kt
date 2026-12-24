@@ -28,6 +28,13 @@ class PadTest {
         assertEquals(Pad.RECENTER, defaultPad(KeyEvent.KEYCODE_BUTTON_Y, false))
     }
 
+    @Test fun `keyboard shortcuts do not clash with arrows and enter`() {
+        assertEquals(Pad.CONFIRM, keyboardPad(KeyEvent.KEYCODE_SPACE))
+        assertEquals(Pad.BACK, keyboardPad(KeyEvent.KEYCODE_DEL))
+        assertEquals(Pad.CONFIRM, defaultPad(KeyEvent.KEYCODE_ENTER, false))
+        assertNull(keyboardPad(KeyEvent.KEYCODE_VOLUME_UP))
+    }
+
     @Test fun `clones are recognised by name or vendor`() {
         assertTrue(isNintendoLayout(0x057e, "Gamepad"))
         assertTrue(isNintendoLayout(1, "Pro Controller"))

@@ -41,6 +41,19 @@ fun defaultPad(keyCode: Int, nintendoLayout: Boolean): Pad? = when (keyCode) {
     else -> null
 }
 
+/** Menu shortcuts of a real keyboard, beyond arrows, Enter and Esc. */
+fun keyboardPad(keyCode: Int): Pad? = when (keyCode) {
+    KeyEvent.KEYCODE_SPACE -> Pad.CONFIRM
+    KeyEvent.KEYCODE_DEL -> Pad.BACK
+    KeyEvent.KEYCODE_SLASH, KeyEvent.KEYCODE_F, KeyEvent.KEYCODE_X -> Pad.SEARCH
+    KeyEvent.KEYCODE_R, KeyEvent.KEYCODE_Y -> Pad.RECENTER
+    KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> Pad.L
+    KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_NUMPAD_ADD -> Pad.R
+    KeyEvent.KEYCODE_PAGE_UP -> Pad.ZL
+    KeyEvent.KEYCODE_PAGE_DOWN -> Pad.ZR
+    else -> null
+}
+
 /** Nintendo vendor id, or a clone that announces itself as a Switch pad. */
 fun isNintendoLayout(vendorId: Int, name: String): Boolean {
     val n = name.lowercase()

@@ -131,7 +131,12 @@ internal class VRRenderer(
             virtualScreen.drawOverlay(viewProjection, panelTexture)
         }
         cursorSnapshot?.let { cursor ->
-            VirtualScreen.fitContent(virtualScreen.widthMeters, virtualScreen.heightMeters, content.aspect, fitted)
+            if (panelSource != null) {
+                fitted[0] = virtualScreen.widthMeters
+                fitted[1] = virtualScreen.heightMeters
+            } else {
+                VirtualScreen.fitContent(virtualScreen.widthMeters, virtualScreen.heightMeters, content.aspect, fitted)
+            }
             cursorRenderer.draw(
                 viewProjection, cursor, frameNanos, fitted[0], fitted[1], virtualScreen.distanceMeters,
             )
@@ -197,7 +202,8 @@ internal class VRRenderer(
         applyPendingSettings()
         if (mirrorSource != null) {
             latchMirrorFrame(mirrorSource)
-            blankProbe.update(SystemClock.elapsedRealtimeNanos(), mirrorTexture)
+            // Only app sharing can deliver protected (black) content.
+            if (panelSource == null) blankProbe.update(SystemClock.elapsedRealtimeNanos(), mirrorTexture)
         } else if (contentMode != settings.displayMode) {
             updateTestPattern()
         }
@@ -212,7 +218,26 @@ internal class VRRenderer(
         headTracker.getHeadView(predictionNanos, headView)
         if (settings.autoRecenter && !calibrationMode) detectLookingAway()
         stereo.render(eyeDrawer)
+        if (flickerLog) logBlackFrames()
         trackFrameRate()
+    }
+
+    /** Diagnosis: `adb shell setprop log.tag.ShineView-Flicker DEBUG`, then start VR. */
+    private val flickerLog = Log.isLoggable(FLICKER_TAG, Log.DEBUG)
+    private var lastBrightness = 0
+    private var checkedFrames = 0
+
+    private fun logBlackFrames() {
+        val now = stereo.brightness()
+        if (++checkedFrames % 600 == 0) Log.d(FLICKER_TAG, "checked $checkedFrames frames, brightness=$now")
+        if (now <= 12 && lastBrightness > 40) {
+            Log.d(
+                FLICKER_TAG,
+                "BLACK after $lastBrightness: video=${mirrorTexture.id} panel=${panelTexture.id} shown=$showPanel " +
+                    "content=$showContent forward=${headView[10]}",
+            )
+        }
+        lastBrightness = now
     }
 
     private fun detectLookingAway() {
@@ -375,6 +400,7 @@ internal class VRRenderer(
 
     private companion object {
         const val TAG = "NovaVR-Renderer"
+        const val FLICKER_TAG = "ShineView-Flicker"
         const val DEFAULT_PREDICTION_NS = 50_000_000L
         const val MIN_PREDICTION_NS = 25_000_000L
         const val LOOK_AWAY_DEGREES = 35.0

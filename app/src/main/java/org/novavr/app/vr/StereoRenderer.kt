@@ -128,6 +128,23 @@ internal class StereoRenderer {
         GlUtil.checkError("StereoRenderer.render")
     }
 
+    private val samples = java.nio.ByteBuffer.allocateDirect(4)
+
+    /** Brightest of nine points around the left eye's centre, 0..255. Slow; for diagnosis only. */
+    fun brightness(): Int {
+        if (!isReady) return 0
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer)
+        var max = 0
+        for (i in 0 until 9) {
+            val x = bufferWidth / 4 + (i % 3 - 1) * bufferWidth / 24
+            val y = bufferHeight / 2 + (i / 3 - 1) * bufferHeight / 24
+            GLES30.glReadPixels(x, y, 1, 1, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, samples)
+            for (c in 0..2) max = maxOf(max, samples.get(c).toInt() and 0xFF)
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        return max
+    }
+
     /** Frees all GL and native resources. Must run while the context is current. */
     fun release() {
         releaseViewer()

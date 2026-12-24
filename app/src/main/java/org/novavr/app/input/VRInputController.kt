@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import org.novavr.app.input.accessibility.AccessibilityKeyBackend
 import org.novavr.app.input.accessibility.AccessibilityPointerBackend
 import org.novavr.app.input.accessibility.NovaAccessibilityService
+import org.novavr.app.input.accessibility.ReplayPointerBackend
 import org.novavr.app.input.shizuku.ShizukuManager
 import org.novavr.app.input.shizuku.ShizukuPointerBackend
 import org.novavr.app.input.shizuku.ShizukuStatus
@@ -85,7 +86,18 @@ class VRInputController(
     onCommand: (NovaCommand) -> Unit,
     private val captureView: () -> View?,
     private val onPassThroughChanged: (Boolean) -> Unit,
+    /**
+     * The game keeps window focus: keyboards and controllers reach it directly.
+     * Only the mouse comes here, through the Accessibility service, because
+     * Android's own arrow would float in one eye.
+     */
+    private val gameHasFocus: Boolean = false,
 ) {
+    private val motion = MouseMotion()
+
+    /** Android's arrow must be hidden (by hovering our window) before the service takes the mouse. */
+    private var arrowHidden = false
+
     private val app = context.novaApp
     private val settingsRepository = app.settings
     private val deviceInfo = DeviceInfo.query(context)
@@ -136,6 +148,7 @@ class VRInputController(
     fun stop() {
         if (!started) return
         started = false
+        if (gameHasFocus) a11yService?.observeMouse(null)
         router.reset()
         captureView()?.takeIf { it.hasPointerCapture() }?.releasePointerCapture()
         if (shizukuAcquired) {
@@ -161,6 +174,18 @@ class VRInputController(
         _status.value = _status.value.copy(pointerCaptured = captured)
     }
 
+    /** First mouse movement over our window: Android has now switched to our invisible arrow. */
+    fun onHover() {
+        if (!gameHasFocus || arrowHidden || !started) return
+        arrowHidden = true
+        scope.launch { lastInputs?.let(::apply) }
+    }
+
+    private fun onServiceMouse(event: MotionEvent) {
+        motion.update(event)
+        router.onPointer(event, motion.dx, motion.dy)
+    }
+
     fun onCapturedPointer(event: MotionEvent): Boolean = router.onCapturedPointer(event)
 
     /** Keys from physical external keyboards only; on-screen / system keys pass through. */
@@ -177,14 +202,17 @@ class VRInputController(
         val shizukuBound: Boolean,
     )
 
+    private var lastInputs: Inputs? = null
+
     private fun apply(inputs: Inputs) {
+        lastInputs = inputs
         val (devices, settings, a11y, shizuku, shizukuBound) = inputs
         a11yService = a11y
         cursor.configure(enabled = settings.cursorVisible && devices.hasMouse, autoHideSeconds = settings.cursorAutoHideSeconds)
         if (!mirroring) cursorForPattern(settings.displayMode)
 
         // Shizuku's user service is only bound while VR input may use it.
-        val wantShizuku = mirroring && devices.hasMouse && shizuku.authorized &&
+        val wantShizuku = !gameHasFocus && mirroring && devices.hasMouse && shizuku.authorized &&
             (settings.inputMode == InputMode.AUTO || settings.inputMode == InputMode.SHIZUKU)
         if (wantShizuku && !shizukuAcquired) {
             ShizukuManager.acquire(); shizukuAcquired = true
@@ -193,16 +221,19 @@ class VRInputController(
         }
 
         val a11yPointer = a11y?.let { svc ->
-            AccessibilityPointerBackend(svc, { settingsRepository.current.rightClickAction }, ::regionBounds)
+            val rightClick = { settingsRepository.current.rightClickAction }
+            if (gameHasFocus) ReplayPointerBackend(svc, rightClick, ::regionBounds)
+            else AccessibilityPointerBackend(svc, rightClick, ::regionBounds)
         }
         val shizukuPointer = if (shizukuBound) ShizukuPointerBackend() else null
         val pointer: PointerBackend? = if (!mirroring) null else when (settings.inputMode) {
             InputMode.AUTO -> shizukuPointer ?: a11yPointer
-            InputMode.SHIZUKU -> shizukuPointer
+            // Events injected by Shizuku would come straight back through the service.
+            InputMode.SHIZUKU -> if (gameHasFocus) a11yPointer else shizukuPointer
             InputMode.ACCESSIBILITY -> a11yPointer
             InputMode.VR_ONLY -> null
         }
-        val keys: KeyBackend? = if (!mirroring || settings.inputMode == InputMode.VR_ONLY) null
+        val keys: KeyBackend? = if (gameHasFocus || !mirroring || settings.inputMode == InputMode.VR_ONLY) null
         else a11y?.let { AccessibilityKeyBackend(it) }
 
         // Keep the existing backend instance if its kind did not change (mid-drag safety).
@@ -210,13 +241,22 @@ class VRInputController(
         if (router.keyBackend?.name != keys?.name) router.keyBackend = keys
         router.systemFallback = if (shizukuBound) ShizukuSystemKeys::perform else null
 
-        val passThrough = mirroring && devices.hasMouse && pointer != null
+        val direct = gameHasFocus && settings.directMouse && a11y != null
+        if (direct) {
+            arrowHidden = false
+            cursor.configure(enabled = false, autoHideSeconds = 0)
+        }
+        val passThrough = mirroring && devices.hasMouse && pointer != null && (!gameHasFocus || direct || arrowHidden)
+        if (gameHasFocus) {
+            if (!devices.hasMouse) arrowHidden = false
+            a11y?.observeMouse(if (passThrough && !direct) ::onServiceMouse else null)
+        }
         val previous = _status.value
         _status.value = previous.copy(
             mouseConnected = devices.hasMouse,
             keyboardConnected = devices.hasKeyboard,
-            pointerBackend = pointer?.name,
-            keyBackend = keys?.name,
+            pointerBackend = if (direct) "Direct" else pointer?.name,
+            keyBackend = if (gameHasFocus) "Game" else keys?.name,
             passThrough = passThrough,
         )
         if (previous.passThrough != passThrough) onPassThroughChanged(passThrough)

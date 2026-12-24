@@ -30,9 +30,11 @@ class Panel {
     private val handler = Handler(thread.looper)
     val source = MirrorSource(handler).apply { setBufferSize(WIDTH, HEIGHT) }
 
-    fun render(draw: (Painter) -> Unit) {
+    /** @return the places a mouse can point at. */
+    fun render(draw: (Painter) -> Unit): List<Target> {
         val picture = Picture()
-        draw(Painter(picture.beginRecording(WIDTH, HEIGHT)))
+        val painter = Painter(picture.beginRecording(WIDTH, HEIGHT))
+        draw(painter)
         picture.endRecording()
         handler.removeCallbacksAndMessages(RENDER)
         handler.postAtTime({
@@ -48,6 +50,7 @@ class Panel {
                 Log.w("ShineView", "Panel frame dropped", e)
             }
         }, RENDER, 0)
+        return painter.targets
     }
 
     fun release() {
@@ -62,12 +65,24 @@ class Panel {
     }
 }
 
+/** A mouse target. [click] gets the horizontal position within it, 0..1. */
+class Target(private val area: RectF, val hover: () -> Unit, val click: (Float) -> Unit) {
+    fun contains(x: Float, y: Float) = area.contains(x, y)
+    fun fraction(x: Float) = ((x - area.left) / area.width()).coerceIn(0f, 1f)
+}
+
 /** Large, high-contrast drawing helpers: each eye only gets about 800 pixels of screen width. */
 class Painter(val canvas: Canvas) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val image = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val r = RectF()
+
+    val targets = ArrayList<Target>()
+
+    fun target(x: Float, y: Float, w: Float, h: Float, hover: () -> Unit = {}, click: (Float) -> Unit) {
+        targets += Target(RectF(x, y, x + w, y + h), hover, click)
+    }
 
     fun background(color: Int = BG) = canvas.drawColor(color)
 

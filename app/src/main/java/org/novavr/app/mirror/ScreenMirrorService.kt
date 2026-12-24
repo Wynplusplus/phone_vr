@@ -42,6 +42,7 @@ import org.novavr.app.R
 import org.novavr.app.input.accessibility.NovaAccessibilityService
 import org.novavr.app.novaApp
 import org.novavr.app.settings.DisplayMode
+import org.novavr.app.theater.GameApps
 import org.novavr.app.theater.TheaterActivity
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -144,6 +145,8 @@ class ScreenMirrorService : Service() {
             return
         }
         stopping = false
+        sessionApp = requestedApp
+        requestedApp = null
         val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
         val data = IntentCompat.getParcelableExtra(intent, EXTRA_RESULT_DATA, Intent::class.java)
 
@@ -232,6 +235,14 @@ class ScreenMirrorService : Service() {
                 .collect { applyVirtualDisplaySize() }
         }
         showVr()
+        sessionApp?.let { GameApps(this).played(it) }
+        // Give the picked app time to come up, so this lands in the shared task.
+        GameApps.controllerScreen(sessionApp)?.let { screen ->
+            mainHandler.postDelayed({
+                if (projection != null) runCatching { startActivity(screen) }
+                    .onFailure { Log.w(TAG, "No controller screen", it) }
+            }, CONTROLLER_SCREEN_DELAY_MS)
+        }
     }
 
     // VR overlay ---------------------------------------------------------------
@@ -267,9 +278,9 @@ class ScreenMirrorService : Service() {
         updateNotification(vrVisible = false)
     }
 
-    /** Ends the game session and goes back to the in-headset menu. */
+    /** Opens the in-headset menu over the game, which pauses but stays shared. */
     private fun returnToMenu() {
-        stopMirroring()
+        hideVr()
         // Allowed from the background because of "Display over other apps".
         startActivity(
             Intent(this, TheaterActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -337,6 +348,7 @@ class ScreenMirrorService : Service() {
         }
         if (projection != null) runCatching { unregisterReceiver(screenOffReceiver) }
         projection = null
+        sessionApp = null
         if (MirrorStatus.state.value !is MirrorState.Failed) MirrorStatus.set(MirrorState.Idle)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -404,6 +416,15 @@ class ScreenMirrorService : Service() {
 
     companion object {
         private const val TAG = "NovaVR-Mirror"
+        private const val CONTROLLER_SCREEN_DELAY_MS = 1_500L
+
+        /** The app chosen in ShineView, before Android's own dialog. Main thread. */
+        var requestedApp: String? = null
+
+        /** The app of the running session, if it was chosen in ShineView. */
+        var sessionApp: String? = null
+            private set
+
         private const val CHANNEL_ID = "mirroring"
         private const val NOTIFICATION_ID = 1
 

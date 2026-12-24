@@ -33,6 +33,11 @@
 
     <!-- Input (0.3): detect whether the optional Shizuku app is installed. -->
     <queries>
+        <!-- Emulators and games for the games page. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <package android:name="moe.shizuku.privileged.api" />
     </queries>
 

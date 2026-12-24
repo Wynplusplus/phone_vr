@@ -3,5 +3,5 @@
     <string name="app_name">ShineView</string>
     <string name="tagline">Games, YouTube and your laptop on a big virtual screen</string>
     <string name="accessibility_label">ShineView controller shortcuts</string>
-    <string name="accessibility_description">While a game is shown in VR, lets you recentre, resize or leave the virtual screen with the Home button (or by pressing both sticks). It can also pass mouse and keyboard input to the shared app if you turn controller mode off. Button presses are not recorded, stored or sent anywhere.</string>
+    <string name="accessibility_description">While a game is shown in VR, lets you recentre, resize or leave the virtual screen with the Home button (or by pressing both sticks). While a mouse is connected it also turns mouse movement and clicks into taps on that game. Button presses, keys and mouse movement are not recorded, stored or sent anywhere.</string>
 </resources>
