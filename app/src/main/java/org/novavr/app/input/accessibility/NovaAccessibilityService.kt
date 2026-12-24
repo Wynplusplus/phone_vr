@@ -25,7 +25,8 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * NovaVR's Accessibility service: the least-privileged way to act on other apps.
  *
- * Used only while the user mirrors an app in VR with a mouse/keyboard:
+ * [VrLauncher] opens apps chosen in the headset. Otherwise used only while the
+ * user mirrors an app in VR:
  *  - [android.accessibilityservice.AccessibilityService.dispatchGesture] turns
  *    mouse clicks, drags and wheel scrolls into touch gestures;
  *  - node actions (set text / selection, copy, paste...) implement typing into
@@ -36,6 +37,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * queries are made on demand when the user presses a key.
  */
 class NovaAccessibilityService : AccessibilityService() {
+    val launcher = VrLauncher(this)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -44,6 +46,7 @@ class NovaAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         _instance.value = null
+        launcher.release()
         return super.onUnbind(intent)
     }
 
@@ -61,11 +64,18 @@ class NovaAccessibilityService : AccessibilityService() {
 
     private var mouseListener: ((MotionEvent) -> Unit)? = null
 
-    /** Takes the mouse away from the rest of the system while [listener] is set (Android 14+). */
-    fun observeMouse(listener: ((MotionEvent) -> Unit)?) {
+    /**
+     * Takes the mouse, and with [sticks] also the controller's sticks, away from
+     * the rest of the system while [listener] is set (Android 14+).
+     */
+    fun observeMouse(sticks: Boolean = false, listener: ((MotionEvent) -> Unit)?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
         mouseListener = listener
-        val sources = if (listener != null) InputDevice.SOURCE_MOUSE else 0
+        val sources = when {
+            listener == null -> 0
+            sticks -> InputDevice.SOURCE_MOUSE or InputDevice.SOURCE_JOYSTICK
+            else -> InputDevice.SOURCE_MOUSE
+        }
         val info = serviceInfo ?: return
         if (info.motionEventSources == sources) return
         info.motionEventSources = sources

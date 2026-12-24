@@ -33,6 +33,7 @@ import org.novavr.app.mirror.ScreenMirrorService
 import org.novavr.app.mirror.rememberMirrorLauncher
 import org.novavr.app.pad.PadMappings
 import org.novavr.app.theater.GameApps
+import org.novavr.app.input.accessibility.VrLauncher
 import org.novavr.app.mirror.MirrorState
 import org.novavr.app.theater.TheaterActivity
 import org.novavr.app.ui.CalibrationScreen
@@ -114,7 +115,11 @@ class MainActivity : ComponentActivity() {
                 Destination.HOME -> HomeScreen(
                     mirrorState = mirrorState,
                     onEnterVr = { startActivity(TheaterActivity.intent(this)) },
-                    onStartGame = { packageName ->
+                    onStartGame = start@{ packageName ->
+                        if (packageName == null && VrLauncher.current != null) {
+                            startActivity(TheaterActivity.gamesIntent(this))
+                            return@start
+                        }
                         if (mirrorState is MirrorState.Active) startService(ScreenMirrorService.stopIntent(this))
                         GameApps(this).choose(this, packageName)
                     },

@@ -61,6 +61,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Invisible; only opens Android's sharing dialog. -->
+        <activity
+            android:name=".mirror.ShareActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.ShineView.Invisible" />
+
         <!-- The phone sits sideways in the headset, so VR is always landscape.
              Both landscape directions are allowed and handled without
              recreating the activity (and its GL context). -->

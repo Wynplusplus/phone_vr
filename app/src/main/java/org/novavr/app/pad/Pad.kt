@@ -168,12 +168,13 @@ class PadAxes {
     }
 }
 
-enum class ChordAction { RECENTER, SMALLER, BIGGER, CLOSER, FARTHER, MENU }
+enum class ChordAction { RECENTER, SMALLER, BIGGER, CLOSER, FARTHER, MENU, TYPE, POINTER }
 
 /**
  * Shortcuts while a *game* has the controller. The modifier is Home, or both
  * stick buttons together. Modifier alone recentres; with a shoulder button it
- * resizes; with + it returns to the menu. Only these presses are withheld from
+ * resizes; with + it returns to the menu, with Y it types, with X it turns the
+ * left stick into a pointer. Only these presses are withheld from
  * the game; a key-up is withheld exactly when its key-down was.
  */
 class ChordDetector(private val onAction: (ChordAction) -> Unit) {
@@ -182,6 +183,9 @@ class ChordDetector(private val onAction: (ChordAction) -> Unit) {
     private var left = false
     private var right = false
     private val consumed = HashSet<Int>()
+
+    /** A modifier or a button of a shortcut is still down. */
+    val holding get() = home || left && right || consumed.isNotEmpty()
 
     /** @return true if the event must not reach the game. */
     fun onKey(keyCode: Int, pad: Pad?, down: Boolean): Boolean {
@@ -209,6 +213,8 @@ class ChordDetector(private val onAction: (ChordAction) -> Unit) {
             Pad.ZL -> ChordAction.CLOSER
             Pad.ZR -> ChordAction.FARTHER
             Pad.MENU -> ChordAction.MENU
+            Pad.RECENTER -> ChordAction.TYPE
+            Pad.SEARCH -> ChordAction.POINTER
             else -> return false
         }
         used = true

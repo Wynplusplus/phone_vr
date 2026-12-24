@@ -81,16 +81,25 @@ class InputRouter(
     fun onPointer(event: MotionEvent, dx: Float, dy: Float): Boolean {
         val s = settings()
         if (event.actionMasked == MotionEvent.ACTION_SCROLL) return onCapturedPointer(event)
-        if (dx != 0f || dy != 0f) {
-            cursor.moveBy(dx * s.cursorSensitivity, dy * s.cursorSensitivity)
-            cursor.setDockHover(dockIndex())
-            if (!cursor.inDock) {
-                display(dragRegion ?: region())?.let { (x, y) -> pointerBackend?.move(x, y, buttonState) }
-            }
-        }
+        if (dx != 0f || dy != 0f) moveBy(dx * s.cursorSensitivity, dy * s.cursorSensitivity)
 
         // Button transitions (works for DOWN/UP and BUTTON_PRESS/RELEASE alike).
-        val newState = event.buttonState
+        setButtons(event.buttonState)
+        return true
+    }
+
+    /** Moves the cursor by content pixels. */
+    fun moveBy(dx: Float, dy: Float) {
+        cursor.moveBy(dx, dy)
+        cursor.setDockHover(dockIndex())
+        if (!cursor.inDock) {
+            display(dragRegion ?: region())?.let { (x, y) -> pointerBackend?.move(x, y, buttonState) }
+        }
+    }
+
+    fun scrollBy(vertical: Float) = onScroll(vertical, 0f)
+
+    fun setButtons(newState: Int) {
         if (newState != buttonState) {
             val pressed = newState and buttonState.inv()
             val released = buttonState and newState.inv()
@@ -101,7 +110,6 @@ class InputRouter(
             buttonState = newState
             cursor.setButtons(newState)
         }
-        return true
     }
 
     private fun onButton(button: Int, down: Boolean, newState: Int) {

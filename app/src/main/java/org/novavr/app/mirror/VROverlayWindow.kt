@@ -33,6 +33,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import android.accessibilityservice.AccessibilityService
 import org.novavr.app.BuildConfig
 import org.novavr.app.input.InputDeviceMonitor
 import org.novavr.app.input.NovaCommand
@@ -83,6 +84,7 @@ internal class VROverlayWindow(
     private val onHideRequested: () -> Unit,
     private val onStopRequested: () -> Unit,
     private val onMenuRequested: () -> Unit,
+    private val onTypeRequested: () -> Unit,
 ) {
     /** Fixed while the window is shown; see [VRSettings.gamepadMode]. */
     private var gamepadMode = true
@@ -136,6 +138,8 @@ internal class VROverlayWindow(
             windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         }
         isTrustedOverlay = a11y != null
+        // It would cover half of the app; Home + Y types in the headset instead.
+        a11y?.softKeyboardController?.setShowMode(AccessibilityService.SHOW_MODE_HIDDEN)
         val params = createLayoutParams()
         lateinit var vrSession: VRSession
         val inputController = VRInputController(
@@ -203,14 +207,24 @@ internal class VROverlayWindow(
         layoutParams = params
         input = inputController
         if (gamepadMode) {
-            val chords = ChordDetector { action ->
+            lateinit var chords: ChordDetector
+            // Leaving, or taking over the sticks, resets Android's key filter: a Home
+            // button still held down would then reach the system and close the app.
+            fun afterRelease(action: () -> Unit) {
+                view.postDelayed({
+                    if (root === view) { if (chords.holding) afterRelease(action) else action() }
+                }, 60)
+            }
+            chords = ChordDetector { action ->
                 when (action) {
                     ChordAction.RECENTER -> vrSession.recenter()
                     ChordAction.SMALLER -> vrSession.adjustScreenSize(-1)
                     ChordAction.BIGGER -> vrSession.adjustScreenSize(1)
                     ChordAction.CLOSER -> vrSession.adjustScreenDistance(-1)
                     ChordAction.FARTHER -> vrSession.adjustScreenDistance(1)
-                    ChordAction.MENU -> onMenuRequested()
+                    ChordAction.MENU -> afterRelease(onMenuRequested)
+                    ChordAction.TYPE -> afterRelease(onTypeRequested)
+                    ChordAction.POINTER -> afterRelease(inputController::togglePadPointer)
                 }
             }
             val mappings = PadMappings(context)
@@ -235,7 +249,10 @@ internal class VROverlayWindow(
                         true
                     }
                     !down && heldShortcuts.remove(event.keyCode) -> true
-                    else -> chords.onKey(event.keyCode, mappings.map(event), down)
+                    else -> mappings.map(event).let { pad ->
+                        chords.onKey(event.keyCode, pad, down) ||
+                            KeyEvent.isGamepadButton(event.keyCode) && event.repeatCount == 0 && inputController.onPadPointer(pad, down)
+                    }
                 }
             }
         }
@@ -280,6 +297,7 @@ internal class VROverlayWindow(
     fun dismiss() {
         val view = root ?: return
         NovaAccessibilityService.keyFilter = null
+        NovaAccessibilityService.instance.value?.softKeyboardController?.setShowMode(AccessibilityService.SHOW_MODE_AUTO)
         input?.destroy()
         input = null
         session?.destroy() // blocks until the GL thread has released its objects

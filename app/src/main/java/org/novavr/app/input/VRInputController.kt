@@ -148,7 +148,9 @@ class VRInputController(
     fun stop() {
         if (!started) return
         started = false
-        if (gameHasFocus) a11yService?.observeMouse(null)
+        handler.removeCallbacksAndMessages(null)
+        padPointer = false
+        if (gameHasFocus) a11yService?.observeMouse(listener = null)
         router.reset()
         captureView()?.takeIf { it.hasPointerCapture() }?.releasePointerCapture()
         if (shizukuAcquired) {
@@ -181,7 +183,54 @@ class VRInputController(
         scope.launch { lastInputs?.let(::apply) }
     }
 
+    // Controller as a pointer, for apps that only know touch ---------------------
+
+    private var padPointer = false
+    private var stickX = 0f
+    private var stickY = 0f
+    private var hatY = 0f
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val stick = object : Runnable {
+        override fun run() {
+            val push = kotlin.math.hypot(stickX, stickY)
+            if (!padPointer || push <= STICK_DEAD_ZONE) return
+            val speed = cursor.contentWidth * STICK_SPEED * push
+            router.moveBy(stickX * speed, stickY * speed)
+            handler.postDelayed(this, STICK_MS)
+        }
+    }
+
+    fun togglePadPointer() {
+        padPointer = !padPointer && a11yService != null
+        stickX = 0f; stickY = 0f; hatY = 0f
+        router.reset()
+        lastInputs?.let(::apply)
+        if (padPointer) cursor.center()
+    }
+
+    /** A = tap (hold and move to drag), B = Android's back. @return true if used. */
+    fun onPadPointer(pad: org.novavr.app.pad.Pad?, down: Boolean): Boolean {
+        if (!padPointer) return false
+        when (pad) {
+            org.novavr.app.pad.Pad.CONFIRM -> router.setButtons(if (down) MouseButtons.PRIMARY else 0)
+            org.novavr.app.pad.Pad.BACK ->
+                if (down) a11yService?.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            else -> return false
+        }
+        return true
+    }
+
     private fun onServiceMouse(event: MotionEvent) {
+        if (event.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK)) {
+            stickX = event.getAxisValue(MotionEvent.AXIS_X)
+            stickY = event.getAxisValue(MotionEvent.AXIS_Y)
+            handler.removeCallbacks(stick)
+            stick.run()
+            val hat = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+            if (hat != hatY && hat != 0f) router.scrollBy(-hat * HAT_SCROLL)
+            hatY = hat
+            return
+        }
         motion.update(event)
         router.onPointer(event, motion.dx, motion.dy)
     }
@@ -208,7 +257,8 @@ class VRInputController(
         lastInputs = inputs
         val (devices, settings, a11y, shizuku, shizukuBound) = inputs
         a11yService = a11y
-        cursor.configure(enabled = settings.cursorVisible && devices.hasMouse, autoHideSeconds = settings.cursorAutoHideSeconds)
+        val pointing = devices.hasMouse || padPointer
+        cursor.configure(enabled = padPointer || settings.cursorVisible && devices.hasMouse, autoHideSeconds = settings.cursorAutoHideSeconds)
         if (!mirroring) cursorForPattern(settings.displayMode)
 
         // Shizuku's user service is only bound while VR input may use it.
@@ -241,15 +291,15 @@ class VRInputController(
         if (router.keyBackend?.name != keys?.name) router.keyBackend = keys
         router.systemFallback = if (shizukuBound) ShizukuSystemKeys::perform else null
 
-        val direct = gameHasFocus && settings.directMouse && a11y != null
+        val direct = gameHasFocus && settings.directMouse && a11y != null && !padPointer
         if (direct) {
             arrowHidden = false
             cursor.configure(enabled = false, autoHideSeconds = 0)
         }
-        val passThrough = mirroring && devices.hasMouse && pointer != null && (!gameHasFocus || direct || arrowHidden)
+        val passThrough = mirroring && pointing && pointer != null && (!gameHasFocus || direct || arrowHidden || padPointer)
         if (gameHasFocus) {
             if (!devices.hasMouse) arrowHidden = false
-            a11y?.observeMouse(if (passThrough && !direct) ::onServiceMouse else null)
+            a11y?.observeMouse(sticks = padPointer, listener = if (passThrough && !direct) ::onServiceMouse else null)
         }
         val previous = _status.value
         _status.value = previous.copy(
@@ -328,5 +378,9 @@ class VRInputController(
     private companion object {
         const val TAG = "NovaVR-Input"
         const val REGION_TTL_MS = 1_000L
+        const val STICK_MS = 16L
+        const val STICK_SPEED = 0.011f
+        const val STICK_DEAD_ZONE = 0.15f
+        const val HAT_SCROLL = 2f
     }
 }

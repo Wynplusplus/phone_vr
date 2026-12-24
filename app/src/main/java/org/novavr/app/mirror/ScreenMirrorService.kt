@@ -90,7 +90,12 @@ class ScreenMirrorService : Service() {
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
             Log.i(TAG, "MediaProjection stopped by the system or user")
+            // The app was closed while in the headset: back to the menu, not to the phone's home screen.
+            val inHeadset = overlay?.isShowing == true &&
+                getSystemService(android.os.PowerManager::class.java).isInteractive &&
+                !getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
             stopMirroring()
+            if (inHeadset) openMenu(TheaterActivity.gamesIntent(this@ScreenMirrorService))
         }
 
         override fun onCapturedContentResize(width: Int, height: Int) {
@@ -103,7 +108,27 @@ class ScreenMirrorService : Service() {
             contentVisible = isVisible
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) overlay?.setContentVisible(isVisible)
             MirrorStatus.update { it.copy(contentVisible = isVisible) }
+            mainHandler.removeCallbacks(appHidden)
+            if (!isVisible) mainHandler.postDelayed(appHidden, HIDDEN_MS)
         }
+    }
+
+    /**
+     * The app left the foreground although the player did not ask for the menu,
+     * e.g. a Home press that Android took itself because the phone was too busy.
+     */
+    private val appHidden = Runnable {
+        if (contentVisible || overlay?.isShowing != true || !novaApp.settings.current.gamepadMode) return@Runnable
+        Log.i(TAG, "app hidden: back to the menu")
+        returnToMenu(TheaterActivity.gamesIntent(this))
+    }
+
+    /** Normally the paused app lies right below the menu; otherwise fetch it. */
+    private val fetchApp = Runnable {
+        if (contentVisible || projection == null) return@Runnable
+        val app = sessionApp?.let(packageManager::getLaunchIntentForPackage) ?: return@Runnable
+        Log.i(TAG, "bringing the app back to the front")
+        startActivity(app)
     }
 
     /** Hide VR when the screen turns off; there is nothing to look at. */
@@ -130,7 +155,12 @@ class ScreenMirrorService : Service() {
         when (intent?.action) {
             ACTION_START -> handleStart(intent)
             ACTION_STOP -> stopMirroring()
-            ACTION_SHOW_VR -> showVr()  // SDK guarded above
+            ACTION_SHOW_VR -> { // SDK guarded above
+                showVr()
+                mainHandler.removeCallbacks(appHidden)
+                mainHandler.postDelayed(fetchApp, FETCH_MS)
+                mainHandler.postDelayed(appHidden, FETCH_MS + HIDDEN_MS)
+            }
             ACTION_HIDE_VR -> hideVr()
             else -> if (projection == null) stopSelf()
         }
@@ -258,7 +288,8 @@ class ScreenMirrorService : Service() {
             source = mirrorSource,
             onHideRequested = ::hideVr,
             onStopRequested = ::stopMirroring,
-            onMenuRequested = ::returnToMenu,
+            onMenuRequested = { returnToMenu(TheaterActivity.intent(this)) },
+            onTypeRequested = { returnToMenu(TheaterActivity.typeIntent(this)) },
         ).also { overlay = it }
         virtualDisplay?.surface = mirrorSource.surface
         window.setContentVisible(contentVisible)
@@ -279,12 +310,14 @@ class ScreenMirrorService : Service() {
     }
 
     /** Opens the in-headset menu over the game, which pauses but stays shared. */
-    private fun returnToMenu() {
+    private fun returnToMenu(page: Intent) {
         hideVr()
-        // Allowed from the background because of "Display over other apps".
-        startActivity(
-            Intent(this, TheaterActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        openMenu(page)
+    }
+
+    private fun openMenu(page: Intent) {
+        // Allowed from the background because of the overlay or accessibility permission.
+        startActivity(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     // Capture size -------------------------------------------------------------
@@ -335,6 +368,7 @@ class ScreenMirrorService : Service() {
     private fun stopMirroring() {
         if (stopping) return
         stopping = true
+        mainHandler.removeCallbacksAndMessages(null)
         scope.coroutineContext.cancelChildren()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) overlay?.dismiss()
         overlay = null
@@ -416,6 +450,8 @@ class ScreenMirrorService : Service() {
 
     companion object {
         private const val TAG = "NovaVR-Mirror"
+        private const val HIDDEN_MS = 1_500L
+        private const val FETCH_MS = 500L
         private const val CONTROLLER_SCREEN_DELAY_MS = 1_500L
 
         /** The app chosen in ShineView, before Android's own dialog. Main thread. */

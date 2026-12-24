@@ -13,6 +13,9 @@ import android.net.Uri
 import androidx.core.content.edit
 import androidx.core.graphics.drawable.toBitmap
 import org.novavr.app.MainActivity
+import org.novavr.app.input.accessibility.VrLauncher
+import org.novavr.app.mirror.ScreenMirrorService
+import org.novavr.app.mirror.ShareActivity
 
 /** An installed emulator or game. */
 class GameApp(val packageName: String, val name: String, val subtitle: String, val icon: Bitmap?)
@@ -22,19 +25,19 @@ class GameApps(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("games", Context.MODE_PRIVATE)
 
-    /** Last played first, then emulators, then other games. Slow: loads icons. */
-    fun installed(): List<GameApp> {
+    /** Last played first, then emulators, then other games, or [all] apps. Slow: loads icons. */
+    fun installed(all: Boolean = false): List<GameApp> {
         val pm = app.packageManager
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         return pm.queryIntentActivities(launcher, 0)
             .map { it.activityInfo.applicationInfo }
             .distinctBy { it.packageName }
-            .filter { it.packageName != app.packageName && (it.packageName in EMULATORS || it.isGame()) }
+            .filter { it.packageName != app.packageName && (all || it.packageName in EMULATORS || it.isGame()) }
             .map {
                 GameApp(
                     it.packageName,
                     it.loadLabel(pm).toString(),
-                    EMULATORS[it.packageName] ?: "Game",
+                    EMULATORS[it.packageName] ?: if (it.isGame()) "Game" else "App",
                     runCatching { it.loadIcon(pm).toBitmap(ICON_PX, ICON_PX) }.getOrNull(),
                 )
             }
@@ -50,14 +53,25 @@ class GameApps(context: Context) {
     /**
      * Opens Android's "which app?" dialog. The chosen app is put right behind
      * it, so that it is the first one offered instead of far down the list.
+     * With "Controller shortcuts" on, ShineView answers the dialog itself.
+     * @param command typed into the app once it is shown.
      */
-    fun choose(activity: Activity, packageName: String?) {
-        val ask = Intent(activity, MainActivity::class.java).setAction(MainActivity.ACTION_START_GAME)
-            .putExtra(MainActivity.EXTRA_PACKAGE, packageName)
+    fun choose(activity: Activity, packageName: String?, command: String? = null) {
+        val ask = if (ScreenMirrorService.isSupported && ScreenMirrorService.canShowOverlay(activity)) {
+            Intent(activity, ShareActivity::class.java)
+        } else {
+            Intent(activity, MainActivity::class.java).setAction(MainActivity.ACTION_START_GAME)
+        }
+        ask.putExtra(ShareActivity.EXTRA_PACKAGE, packageName)
             .addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
             )
         val game = packageName?.let(app.packageManager::getLaunchIntentForPackage)
+        if (packageName != null && game != null) {
+            VrLauncher.current?.let { launcher ->
+                launcher.share(name(packageName)) { command?.let { launcher.type(packageName, it + "\n") } }
+            }
+        }
         activity.startActivities(listOfNotNull(game, ask).toTypedArray())
     }
 
@@ -72,7 +86,10 @@ class GameApps(context: Context) {
         private const val ICON_PX = 192
         private const val LEMUROID = "com.swordfish.lemuroid"
 
+        const val TERMUX = "com.termux"
+
         private val EMULATORS = mapOf(
+            TERMUX to "Linux command line",
             LEMUROID to "Retro consoles",
             "gamehub.lite" to "PC games",
             "com.xiaoji.egggame" to "PC games",

@@ -18,14 +18,23 @@ Needs Android 14+ for games; no Google Play Services.
 | Home, or both sticks pressed | Recentre |
 | Home + L / R, Home + ZL / ZR | Screen size, distance |
 | Home + plus (Xbox: Menu) | Back to the ShineView menu |
+| Home + Y | Type with the on-screen keyboard |
+| Home + X | Left stick as pointer, A = tap, B = Android's back; again = off |
 
 Looking away for about 3 seconds also recentres.
 
 ## Games
 
-The Games page lists installed emulators and games, last played first. Pick one
-and confirm Android's sharing dialog on the phone ("A single app", then the
-first app shown). Lemuroid opens in its TV layout, made for controllers.
+The Games page lists installed emulators, games and Termux, last used first;
+**All apps** shows everything else. Press A to open one. Nothing has to be
+touched on the phone, but "Controller shortcuts" must be switched on once in
+ShineView: that accessibility service then answers Android's sharing dialog, only
+for the app just picked and only for ShineView's own request. Without it, confirm
+the dialog on the phone ("A single app", then the first app shown). Lemuroid
+opens in its TV layout, made for controllers.
+
+When an app is closed, the menu comes back. In Termux, Home + Y types a command:
+plus runs it, plus alone is Enter, ZL is Ctrl+C. Typing needs Android 13.
 
 Home and + (or Ctrl+Alt+M) opens the menu and pauses the game; **Resume**
 continues it without taking the phone out. X ends it. Locking the phone also
@@ -43,6 +52,39 @@ Pair them over Bluetooth or use a USB-C adapter.
 In a game: Ctrl+Alt + R recentre, + / - size, Up / Down distance, M menu,
 C direct mouse (the game gets the real mouse; meant for PC games). The mouse
 needs "Controller shortcuts"; keys work without it.
+
+## Fedora
+
+The Fedora tile shows a Fedora 44 KDE desktop that runs on the phone itself, in
+[Termux](https://termux.dev) through proot. It is not a virtual machine: there
+is no Linux kernel of its own, no systemd and no graphics acceleration.
+
+Open the tile and press A to install it (6 GB of storage, about 1.5 GB download);
+afterwards A starts it. ShineView types the commands into Termux itself. Without
+"Controller shortcuts", follow the steps shown and type `fedora` in Termux.
+`fedora shell` opens a command line. The setup script is `app/src/main/assets/fedora-setup.sh`.
+
+| Controller | |
+|---|---|
+| Left stick | Pointer |
+| A / X | Click / right-click |
+| Up / Down | Scroll |
+| Y | Type text |
+| + | Enter |
+| B | Back to the menu; Fedora keeps running |
+
+A mouse and keyboard work directly; Ctrl+Alt+M returns to the menu.
+
+KDE and Qt stay at Fedora 44's original version (6.6), the last with an X11
+session, because newer KDE needs GPU access. Other packages get updates. The
+desktop is only reachable from the phone itself and asks for a random password.
+
+Firefox runs without its own sandbox, which needs a real Linux kernel. Use it for
+sites you trust, not for banking or passwords.
+
+Android stops apps that run more than 32 background processes, which KDE can
+reach. To lift the limit, over USB:
+`adb shell settings put global settings_enable_monitor_phantom_procs false`
 
 ## Laptop
 

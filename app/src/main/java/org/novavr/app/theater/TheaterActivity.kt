@@ -35,6 +35,7 @@ import org.novavr.app.input.CursorFeedback
 import org.novavr.app.input.CursorModel
 import org.novavr.app.input.MouseMotion
 import org.novavr.app.input.accessibility.NovaAccessibilityService
+import org.novavr.app.input.accessibility.VrLauncher
 import org.novavr.app.mirror.MirrorSource
 import org.novavr.app.mirror.MirrorState
 import org.novavr.app.mirror.MirrorStatus
@@ -77,6 +78,22 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
     private val repeat = object : Runnable {
         override fun run() {
             axes.held?.let { onPad(it); main.postDelayed(this, REPEAT_MS) }
+        }
+    }
+
+    /** The left stick moves the pointer on pages that take it over. */
+    private var stickX = 0f
+    private var stickY = 0f
+    private val stick = object : Runnable {
+        override fun run() {
+            val page = pages.lastOrNull()?.takeIf { visible && it.wantsPointer } ?: return
+            val push = kotlin.math.hypot(stickX, stickY)
+            if (push <= STICK_DEAD_ZONE) return
+            val speed = STICK_SPEED * push // finer near the centre
+            cursor.moveBy(stickX * speed, stickY * speed)
+            if (cursor.inDock) cursor.moveBy(0f, Panel.HEIGHT - 1f - cursor.y)
+            page.onStick(cursor.x, cursor.y)
+            main.postDelayed(this, STICK_MS)
         }
     }
 
@@ -153,13 +170,29 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
 
         push(HomePage(this))
         if (intent.action == ACTION_FIT) push(FitPage(this))
+        if (intent.action == ACTION_TYPE) typeInGame()
+        if (intent.action == ACTION_GAMES) push(GamesPage(this))
         handleShare(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == ACTION_FIT && pages.lastOrNull() !is FitPage) push(FitPage(this))
+        if (intent.action == ACTION_TYPE) typeInGame()
+        if (intent.action == ACTION_GAMES) { while (pages.size > 1) pop(); push(GamesPage(this)) }
         handleShare(intent)
+    }
+
+    /** On-screen keyboard for the app shown in VR, which waits below this one. */
+    private fun typeInGame() {
+        val app = ScreenMirrorService.sessionApp
+        val terminal = app == GameApps.TERMUX
+        push(
+            KeyboardPage(this, if (terminal) "Command" else "Type in the app", maxLength = 300, terminal = terminal, onCancel = ::resumeGame) { text ->
+                resumeGame()
+                VrLauncher.current?.type(app, if (terminal && text != "\u0003") text + "\n" else text)
+            },
+        )
     }
 
     /** "Share" from NewPipe, a browser or the YouTube app plays the video here. */
@@ -240,9 +273,9 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         session.setLayers(content = page.showsContent, panel = page.showsPanel)
     }
 
-    override fun startGame(packageName: String?) {
+    override fun startGame(packageName: String?, command: String?) {
         endGame() // Android shares one app per session.
-        GameApps(this).choose(this, packageName)
+        GameApps(this).choose(this, packageName, command)
         finish()
     }
 
@@ -284,9 +317,13 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
             invalidate()
             return true
         }
+        if (keyboard && pages.lastOrNull()?.onRawKey(event) == true) return true
         val pad = if (phoneBack) null else mappings.map(event) ?: if (keyboard) keyboardPad(event.keyCode) else null
         if (pad == null) return KeyEvent.isGamepadButton(event.keyCode) || super.dispatchKeyEvent(event)
         val repeats = pad.ordinal <= Pad.RIGHT.ordinal
+        if (event.repeatCount == 0) pages.last().takeIf { it.wantsPointer }?.let {
+            it.onPadButton(pad, event.action == KeyEvent.ACTION_DOWN)
+        }
         if (event.action == KeyEvent.ACTION_DOWN && (event.repeatCount == 0 || repeats)) onPad(pad)
         return true
     }
@@ -311,6 +348,20 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
             cursor.moveBy(motion.dx * scale, motion.dy * scale)
             // A panel has no dock below it.
             if (cursor.inDock) cursor.moveBy(0f, Panel.HEIGHT - 1f - cursor.y)
+        }
+        if (page.wantsPointer) {
+            val state = event.buttonState
+            val buttons = (if (state and MotionEvent.BUTTON_PRIMARY != 0) 1 else 0) or
+                (if (state and MotionEvent.BUTTON_TERTIARY != 0) 2 else 0) or
+                (if (state and MotionEvent.BUTTON_SECONDARY != 0) 4 else 0)
+            page.onPointer(cursor.x, cursor.y, buttons)
+            if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
+                val v = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                if (v != 0f) page.onWheel(if (v > 0) 1 else -1)
+            }
+            return
+        }
+        if (motion.dx != 0f || motion.dy != 0f) {
             val target = targetAtCursor()
             if (target !== hovered) {
                 hovered = target
@@ -348,7 +399,15 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
             return super.dispatchGenericMotionEvent(event)
         }
         val before = axes.held
-        axes.update(event).forEach(::onPad)
+        if (pages.lastOrNull()?.wantsPointer == true) {
+            stickX = event.getAxisValue(MotionEvent.AXIS_X)
+            stickY = event.getAxisValue(MotionEvent.AXIS_Y)
+            main.removeCallbacks(stick)
+            if (kotlin.math.hypot(stickX, stickY) > STICK_DEAD_ZONE) stick.run()
+            axes.update(event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y), 0f, 0f).forEach(::onPad)
+        } else {
+            axes.update(event).forEach(::onPad)
+        }
         if (axes.held != before) {
             main.removeCallbacks(repeat)
             if (axes.held != null) main.postDelayed(repeat, REPEAT_DELAY_MS)
@@ -376,9 +435,16 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
 
     companion object {
         private const val REPEAT_DELAY_MS = 420L
+        private const val STICK_MS = 16L
+        private const val STICK_SPEED = 14f
+        private const val STICK_DEAD_ZONE = 0.15f
         private const val REPEAT_MS = 120L
         private const val CURSOR_HIDE_SECONDS = 4
         private const val ACTION_FIT = "org.shineview.app.FIT"
+        private const val ACTION_TYPE = "org.shineview.app.TYPE"
+        private const val ACTION_GAMES = "org.shineview.app.GAMES"
+        fun typeIntent(context: Context) = intent(context).setAction(ACTION_TYPE)
+        fun gamesIntent(context: Context) = intent(context).setAction(ACTION_GAMES)
         fun fitIntent(context: Context) = intent(context).setAction(ACTION_FIT)
         fun intent(context: Context) = Intent(context, TheaterActivity::class.java)
     }

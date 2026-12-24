@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.novavr.app.input.accessibility.VrLauncher
 import org.novavr.app.mirror.MirrorSource
 import org.novavr.app.mirror.MirrorState
 import org.novavr.app.mirror.MirrorStatus
@@ -33,7 +34,7 @@ interface TheaterHost {
     /** Redraw the current page. */
     fun invalidate()
     /** Asks which app to share; [packageName] is the one the player chose here. */
-    fun startGame(packageName: String?)
+    fun startGame(packageName: String?, command: String? = null)
     fun resumeGame()
     fun endGame()
 }
@@ -55,6 +56,15 @@ abstract class Page(protected val host: TheaterHost) {
     /** Mouse click outside every target. */
     open fun onClick() = Unit
     open fun onMouseMove() = Unit
+    /** The page gets the pointer itself ([onPointer], [onPadButton], [onRawKey]) instead of targets. */
+    open val wantsPointer = false
+    /** Position on the panel; [buttons] bit 0 = left, 1 = middle, 2 = right. */
+    open fun onPointer(x: Float, y: Float, buttons: Int) = Unit
+    /** The controller moved the pointer; its buttons come through [onPadButton]. */
+    open fun onStick(x: Float, y: Float) = Unit
+    open fun onPadButton(pad: Pad, down: Boolean) = Unit
+    /** Presses and releases of a real keyboard. @return true if used. */
+    open fun onRawKey(event: KeyEvent): Boolean = false
     /** Mouse wheel: 1 = up, -1 = down. */
     open fun onWheel(direction: Int) {
         onPad(if (direction > 0) Pad.UP else Pad.DOWN)
@@ -63,9 +73,10 @@ abstract class Page(protected val host: TheaterHost) {
 
 class HomePage(host: TheaterHost) : Page(host) {
     private val tiles = listOf(
-        Triple("Games", "Your emulators and games", ::GamesPage),
+        Triple("Games", "Emulators, Termux and other apps", { h: TheaterHost -> GamesPage(h) }),
         Triple("YouTube", "Search and watch, no account", ::YouTubePage),
         Triple("Laptop", "Mirror your computer's screen", ::LaptopPage),
+        Triple("Fedora", "KDE desktop on this phone", ::FedoraPage),
         Triple("Settings", "Screen size, focus and lenses", ::SettingsPage),
     )
     private var focus = 0
@@ -74,22 +85,25 @@ class HomePage(host: TheaterHost) : Page(host) {
         p.background()
         p.frame("ShineView", "A  Open     Y  Recentre     L / R  Screen size     ZL / ZR  Distance")
         tiles.forEachIndexed { i, (title, subtitle) ->
-            val x = 56f + (i % 2) * 594f
-            val y = 130f + (i / 2) * 252f
-            p.box(x, y, 570f, 226f, if (i == focus) Painter.CARD_FOCUS else Painter.CARD)
-            if (i == focus) p.focusRing(x, y, 570f, 226f)
-            p.target(x, y, 570f, 226f, hover = { focus = i }) { focus = i; onPad(Pad.CONFIRM) }
-            p.text(title, x + 36f, y + 100f, 54f, bold = true, maxWidth = 500f)
-            p.paragraph(subtitle, x + 36f, y + 152f, 29f, Painter.DIM, maxWidth = 500f, maxLines = 2)
+            // Three above, two below.
+            val top = i < TOP_ROW
+            val w = if (top) 376f else 572f
+            val x = 56f + (if (top) i else i - TOP_ROW) * (w + 20f)
+            val y = if (top) 130f else 382f
+            p.box(x, y, w, 226f, if (i == focus) Painter.CARD_FOCUS else Painter.CARD)
+            if (i == focus) p.focusRing(x, y, w, 226f)
+            p.target(x, y, w, 226f, hover = { focus = i }) { focus = i; onPad(Pad.CONFIRM) }
+            p.text(title, x + 32f, y + 100f, 52f, bold = true, maxWidth = w - 60f)
+            p.paragraph(subtitle, x + 32f, y + 152f, 29f, Painter.DIM, maxWidth = w - 60f, maxLines = 2)
         }
     }
 
     override fun onPad(pad: Pad): Boolean {
         when (pad) {
-            Pad.LEFT -> focus = focus and 2
-            Pad.RIGHT -> focus = focus or 1
-            Pad.UP -> focus = focus and 1
-            Pad.DOWN -> focus = focus or 2
+            Pad.LEFT -> if (focus != 0 && focus != TOP_ROW) focus--
+            Pad.RIGHT -> if (focus != TOP_ROW - 1 && focus != tiles.lastIndex) focus++
+            Pad.UP -> if (focus >= TOP_ROW) focus = if (focus == TOP_ROW) 0 else TOP_ROW - 1
+            Pad.DOWN -> if (focus < TOP_ROW) focus = if (focus == TOP_ROW - 1) tiles.lastIndex else TOP_ROW
             Pad.CONFIRM -> host.push(tiles[focus].third(host))
             Pad.SEARCH -> host.push(YouTubePage(host))
             Pad.MENU -> host.push(SettingsPage(host))
@@ -98,10 +112,15 @@ class HomePage(host: TheaterHost) : Page(host) {
         }
         return true
     }
+
+    private companion object {
+        const val TOP_ROW = 3
+    }
 }
 
 /** Installed emulators and games. A game left through the menu stays paused and can be resumed. */
-class GamesPage(host: TheaterHost) : Page(host) {
+class GamesPage(host: TheaterHost, private val all: Boolean = false) : Page(host) {
+
     private val store = GameApps(host.activity)
     private var apps: List<GameApp>? = null
     private var focus = 0
@@ -115,22 +134,23 @@ class GamesPage(host: TheaterHost) : Page(host) {
     private val running get() = MirrorStatus.state.value is MirrorState.Active
 
     private fun tiles(): List<Tile> = buildList {
-        if (running) add(Resume)
+        if (running && !all) add(Resume)
         apps?.forEach { add(App(it)) }
-        add(Other)
+        if (!all) add(Other)
     }
 
     override fun onShow() {
         host.scope.launch {
-            apps = withContext(Dispatchers.IO) { store.installed() }
+            apps = withContext(Dispatchers.IO) { store.installed(all) }
             host.invalidate()
         }
     }
 
     override fun draw(p: Painter) {
         p.background()
-        p.frame("Games", if (running) "A  Open     X  End paused game     B  Back" else "A  Open     B  Back")
+        p.frame(if (all) "All apps" else "Games", if (running) "A  Open     X  End paused game     B  Back" else "A  Open     B  Back")
         val tiles = tiles()
+        if (tiles.isEmpty()) return // still loading
         focus = focus.coerceIn(tiles.indices)
         val row = focus / COLUMNS
         firstRow = firstRow.coerceIn((row - 1).coerceAtLeast(0), row)
@@ -145,7 +165,7 @@ class GamesPage(host: TheaterHost) : Page(host) {
             val (title, subtitle) = when (tile) {
                 Resume -> "Resume" to (ScreenMirrorService.sessionApp?.let(store::name) ?: "Paused game")
                 is App -> tile.app.name to tile.app.subtitle
-                Other -> "Other app" to "Pick any app on the phone"
+                Other -> "All apps" to "Any app on the phone"
             }
             when (tile) {
                 Resume -> p.text("▶", x + 186f, y + 118f, 96f, Painter.GOOD, align = android.graphics.Paint.Align.CENTER)
@@ -160,6 +180,7 @@ class GamesPage(host: TheaterHost) : Page(host) {
 
     override fun onPad(pad: Pad): Boolean {
         val tiles = tiles()
+        if (tiles.isEmpty()) return false
         when (pad) {
             Pad.LEFT -> if (focus > 0) focus--
             Pad.RIGHT -> if (focus < tiles.lastIndex) focus++
@@ -169,10 +190,12 @@ class GamesPage(host: TheaterHost) : Page(host) {
                 Resume -> host.resumeGame()
                 is App -> if (running && ScreenMirrorService.sessionApp == tile.app.packageName) {
                     host.resumeGame()
+                } else if (VrLauncher.current != null) {
+                    host.startGame(tile.app.packageName)
                 } else {
                     host.push(StartGamePage(host, tile.app))
                 }
-                Other -> host.push(StartGamePage(host, null))
+                Other -> host.push(GamesPage(host, all = true))
             }
             Pad.SEARCH -> if (running) host.endGame()
             else -> return false
@@ -185,32 +208,30 @@ class GamesPage(host: TheaterHost) : Page(host) {
     }
 }
 
-/** The one step Android only allows on the phone's own screen. */
-class StartGamePage(host: TheaterHost, private val app: GameApp?) : Page(host) {
+/** Without "Controller shortcuts" the player has to answer Android's dialog on the phone. */
+class StartGamePage(host: TheaterHost, private val app: GameApp) : Page(host) {
     override fun draw(p: Painter) {
-        val name = app?.name ?: "your app"
+        val name = app.name
         p.background()
-        p.frame(if (app != null) "Play $name" else "Play another app", "A  Start     B  Back")
-        app?.icon?.let { p.bitmap(it, 1100f, 32f, 112f, 112f) }
+        p.frame("Open $name", "A  Start     B  Back")
+        app.icon?.let { p.bitmap(it, 1100f, 32f, 112f, 112f) }
         var y = p.paragraph("Take the phone out of the headset for this step:", 56f, 176f, 34f) + 16f
         listOf(
             "1.  Press A or tap the screen.",
             "2.  Choose “A single app”, then Start or Next.",
-            if (app != null) "3.  Tap $name, the first one shown, and put the phone back in."
-            else "3.  Pick your app and put the phone back in.",
+            "3.  Tap $name, the first one shown, and put the phone back in.",
         ).forEach { y = p.paragraph(it, 56f, y, 38f, bold = true, maxLines = 2) + 8f }
         p.paragraph(
-            "Home + plus opens this menu and keeps the game paused, so you can resume it without taking the phone out. " +
-                "Home = recentre,  Home + L / R = size.\nHome needs “Controller shortcuts” from the phone app. Locking the phone ends the session.",
+            "To skip these steps from now on, turn on “Controller shortcuts” once in ShineView on the phone. ShineView then opens apps by itself, and Home and + brings you back to this menu.",
             56f, y + 24f, 28f, Painter.DIM,
         )
     }
 
-    override fun onClick() = host.startGame(app?.packageName)
+    override fun onClick() = host.startGame(app.packageName)
 
     override fun onPad(pad: Pad): Boolean {
         if (pad != Pad.CONFIRM) return false
-        host.startGame(app?.packageName)
+        host.startGame(app.packageName)
         return true
     }
 }
@@ -330,17 +351,21 @@ class KeyboardPage(
     private val digits: Boolean = false,
     private val maxLength: Int = 80,
     initial: String = "",
+    /** For a terminal: + alone is Enter, ZL is Ctrl+C. */
+    private val terminal: Boolean = false,
+    private val onCancel: () -> Unit = {},
     private val onDone: (String) -> Unit,
 ) : Page(host) {
-    private val rows = if (digits) listOf("123", "456", "789", "0") else
-        listOf("1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", "äöüß-.&'")
+    private var layer = 0
+    private val rows get() = if (digits) DIGITS else LAYERS[layer]
     private var text = initial
     private var row = if (digits) 0 else 1
     private var col = 0
 
     override fun draw(p: Painter) {
         p.background()
-        p.frame(title, "A  Type     X  Delete     Y  Space     +  Done     B  Cancel")
+        p.frame(title, "A  Type    X  Delete    Y  Space    +  Done    B  Cancel" +
+            (if (digits) "" else "    L / R  ABC, /_$") + if (terminal) "    ZL  Ctrl+C" else "")
         p.box(56f, 112f, 1168f, 84f, Painter.CARD)
         p.text(text + "|", 84f, 168f, 44f, bold = true)
         rows.forEachIndexed { r, keys ->
@@ -376,9 +401,24 @@ class KeyboardPage(
             Pad.SEARCH -> text = text.dropLast(1)
             Pad.RECENTER -> if (!digits) text += " "
             Pad.MENU -> done()
+            Pad.L, Pad.R -> if (!digits) {
+                layer = (layer + if (pad == Pad.R) 1 else LAYERS.size - 1) % LAYERS.size
+                col = col.coerceIn(rows[row].indices)
+            }
+            Pad.BACK -> { host.pop(); onCancel() }
+            Pad.ZL -> if (terminal) { text = "\u0003"; done() }
             else -> return false
         }
         return true
+    }
+
+    private companion object {
+        val DIGITS = listOf("123", "456", "789", "0")
+        val LAYERS = listOf(
+            listOf("1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", "äöüß-.&'"),
+            listOf("1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM", "ÄÖÜẞ-.&'"),
+            listOf("1234567890", "/_-.,:;~|&", "\"'`*?!@#$", "()[]{}<>", "=+%^\\"),
+        )
     }
 
     override fun onKey(event: KeyEvent): Boolean {
@@ -401,8 +441,8 @@ class KeyboardPage(
     override fun onWheel(direction: Int) = Unit
 
     private fun done() {
-        val result = text.trim()
-        if (result.isEmpty()) return
+        val result = if (terminal) text else text.trim()
+        if (result.isEmpty() && !terminal) return
         host.pop()
         onDone(result)
         host.refresh()

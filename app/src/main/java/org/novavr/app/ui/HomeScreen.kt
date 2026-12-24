@@ -125,7 +125,7 @@ fun HomeScreen(
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             BigButton("Enter VR", "YouTube, laptop screen and menu", R.drawable.ic_vr, onEnterVr)
-            BigButton("Play a game in VR", "Choose “A single app”, then your emulator", R.drawable.ic_cast) { onStartGame(null) }
+            BigButton("Play a game in VR", if (shortcutsOn) "Emulators, Termux and other apps" else "Choose “A single app”, then your emulator", R.drawable.ic_cast) { onStartGame(null) }
             GameRow(onStartGame)
             if (mirrorState is MirrorState.Failed) {
                 Text(mirrorState.message, color = NovaColors.Error, style = MaterialTheme.typography.bodyMedium)
@@ -177,7 +177,7 @@ fun HomeScreen(
             }
             Permission(
                 "Controller shortcuts (recommended)",
-                "Lets the Home button recentre, resize and leave games, and a mouse click in them. Without it, Home closes the game. In Accessibility, choose “ShineView controller shortcuts”. " +
+                "Opens games and Termux without taking the phone out, lets the Home button recentre, resize and leave them, and the mouse or controller click in them. Without it, Home closes the game. In Accessibility, choose “ShineView controller shortcuts”. " +
                     "If the switch is greyed out: App info → ⋮ → Allow restricted settings.",
                 shortcutsOn,
             ) { context.startActivity(NovaAccessibilityService.settingsIntent()) }
