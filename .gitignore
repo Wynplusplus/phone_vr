@@ -12,3 +12,4 @@ build/
 *.keystore
 *.jks
 keystore.properties
+/app/src/full/assets/apps/

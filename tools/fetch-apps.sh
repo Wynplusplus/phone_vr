@@ -10,11 +10,15 @@ case $abi in
 esac
 dir=$(cd "$(dirname "$0")/.." && pwd)/app/src/full/assets/apps
 mkdir -p "$dir"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
 fetch() { # package checksum url
     if ! echo "$2  $dir/$1.apk" | sha256sum -c --status 2>/dev/null; then
-        curl -fL --retry 2 -o "$dir/$1.part" "$3"
-        echo "$2  $dir/$1.part" | sha256sum -c --quiet
-        mv "$dir/$1.part" "$dir/$1.apk"
+        # Remove a wrong version first, so that a failed download cannot be built.
+        rm -f "$dir/$1.apk"
+        curl -fsSL --retry 3 --retry-all-errors -o "$tmp/app" "$3"
+        echo "$2  $tmp/app" | sha256sum -c --quiet
+        mv "$tmp/app" "$dir/$1.apk"
     fi
     echo "$1: OK"
 }
