@@ -15,6 +15,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import org.novavr.app.media.LocalMedia
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -189,16 +191,24 @@ class YouTubePage(host: TheaterHost) : Page(host) {
 }
 
 @OptIn(UnstableApi::class)
-class PlayerPage(host: TheaterHost, private val url: String, private var title: String) : Page(host) {
+class PlayerPage(
+    host: TheaterHost,
+    private var url: String,
+    private var title: String,
+    /** Files on the phone instead of YouTube; [url] is one of them. */
+    private val files: List<LocalMedia> = emptyList(),
+) : Page(host) {
+    private val file get() = files.firstOrNull { it.url == url }
+    private val isMusic get() = file?.isAudio == true
     private val main = Handler(Looper.getMainLooper())
-    private val history = WatchHistory(host.activity)
+    private val history = if (files.isEmpty()) WatchHistory(host.activity) else WatchHistory(host.activity, "local_history", 200)
     private var player: ExoPlayer? = null
     private var playable: Playable? = null
     private var error: String? = null
     private var controlsUntil = 0L
     private var resumeOnShow = true
     private var retried = false
-    private val job: Job
+    private var job: Job
 
     override val showsContent = true
 
@@ -206,7 +216,7 @@ class PlayerPage(host: TheaterHost, private val url: String, private var title: 
     override val showsPanel: Boolean
         get() {
             val pl = player ?: return true
-            return error != null || !pl.playWhenReady || System.currentTimeMillis() <= controlsUntil ||
+            return isMusic || error != null || !pl.playWhenReady || System.currentTimeMillis() <= controlsUntil ||
                 pl.playbackState == Player.STATE_BUFFERING || pl.playbackState == Player.STATE_ENDED
         }
 
@@ -223,20 +233,21 @@ class PlayerPage(host: TheaterHost, private val url: String, private var title: 
 
     private suspend fun load(startMs: Long) {
         try {
-            val stream = YouTube.resolve(url, host.settings.current.maxVideoHeight)
+            val stream = file?.let { Playable(it.title, it.subtitle, null, it.seconds, video = it.url) }
+                ?: YouTube.resolve(url, host.settings.current.maxVideoHeight)
             playable = stream
             title = stream.title
             start(stream, startMs)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = "This video cannot be played.\n${e.message ?: e.javaClass.simpleName}"
+            error = "This cannot be played.\n${e.message ?: e.javaClass.simpleName}"
         }
         host.invalidate()
     }
 
     private fun start(stream: Playable, startMs: Long) {
-        val data = ChunkedDataSource.Factory()
+        val data = if (files.isEmpty()) ChunkedDataSource.Factory() else DefaultDataSource.Factory(host.activity)
         fun file(u: String) = ProgressiveMediaSource.Factory(data).createMediaSource(MediaItem.fromUri(u))
         val source = when {
             stream.hls != null -> HlsMediaSource.Factory(data).createMediaSource(MediaItem.fromUri(stream.hls))
@@ -258,6 +269,7 @@ class PlayerPage(host: TheaterHost, private val url: String, private var title: 
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (playbackState == Player.STATE_READY) retried = false
+                    if (playbackState == Player.STATE_ENDED && isMusic) main.post { skip(1) }
                     showControls()
                 }
 
@@ -303,9 +315,23 @@ class PlayerPage(host: TheaterHost, private val url: String, private var title: 
     }
 
     private fun remember() {
+        if (isMusic) return
         val p = playable ?: return
         val position = player?.currentPosition ?: return
         history.save(Video(url, p.title, p.channel, p.seconds, p.thumbnail), position)
+    }
+
+    /** The song before or after this one. */
+    private fun skip(by: Int) {
+        val next = files.getOrNull(files.indexOfFirst { it.url == url } + by) ?: return
+        job.cancel()
+        player?.release()
+        player = null
+        url = next.url
+        title = next.title
+        retried = false
+        job = host.scope.launch { load(0L) }
+        host.invalidate()
     }
 
     private fun showControls() {
@@ -334,9 +360,14 @@ class PlayerPage(host: TheaterHost, private val url: String, private var title: 
             p.box(510f, 310f, 260f, 90f, Painter.SCRIM)
             p.text("Loading…", 640f, 368f, 38f, align = android.graphics.Paint.Align.CENTER)
         }
-        if (pl.playWhenReady && !ended && System.currentTimeMillis() > controlsUntil) return
+        if (isMusic) {
+            p.background()
+            p.text("♪", 640f, 250f, 170f, Painter.ACCENT, align = android.graphics.Paint.Align.CENTER)
+            p.text(title, 640f, 370f, 52f, bold = true, align = android.graphics.Paint.Align.CENTER)
+            p.text(file?.subtitle.orEmpty(), 640f, 430f, 34f, Painter.DIM, align = android.graphics.Paint.Align.CENTER)
+        } else if (pl.playWhenReady && !ended && System.currentTimeMillis() > controlsUntil) return
         p.box(0f, 500f, 1280f, 220f, Painter.SCRIM, 0f)
-        p.text(title, 56f, 560f, 38f, bold = true)
+        if (!isMusic) p.text(title, 56f, 560f, 38f, bold = true)
         val duration = pl.duration
         if (duration > 0 && !pl.isCurrentMediaItemLive) {
             val done = (pl.currentPosition.toFloat() / duration).coerceIn(0f, 1f)
@@ -351,7 +382,7 @@ class PlayerPage(host: TheaterHost, private val url: String, private var title: 
             p.text("Live", 56f, 648f, 30f, Painter.BAD)
         }
         val a = when { ended -> "Replay"; pl.playWhenReady -> "Pause"; else -> "Play" }
-        p.text("A  $a     ‹ ›  10 seconds     ︿ ﹀  1 minute     B  Back", 1224f, 648f, 27f, Painter.DIM, maxWidth = 880f, align = android.graphics.Paint.Align.RIGHT)
+        p.text("A  $a     ‹ ›  10 seconds     ︿ ﹀  ${if (isMusic) "Song" else "1 minute"}     B  Back", 1224f, 648f, 27f, Painter.DIM, maxWidth = 880f, align = android.graphics.Paint.Align.RIGHT)
     }
 
     override fun onPad(pad: Pad): Boolean {
@@ -370,8 +401,8 @@ class PlayerPage(host: TheaterHost, private val url: String, private var title: 
             }
             Pad.LEFT -> seek(pl, -10)
             Pad.RIGHT -> seek(pl, 10)
-            Pad.UP -> seek(pl, 60)
-            Pad.DOWN -> seek(pl, -60)
+            Pad.UP -> if (isMusic) skip(-1) else seek(pl, 60)
+            Pad.DOWN -> if (isMusic) skip(1) else seek(pl, -60)
             Pad.MENU -> Unit // just show the controls
             else -> return false
         }

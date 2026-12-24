@@ -13,3 +13,4 @@ build/
 *.jks
 keystore.properties
 /app/src/full/assets/apps/
+/app/src/main/jniLibs/

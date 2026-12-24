@@ -1,10 +1,11 @@
 # ShineView
 
-Games, YouTube and your laptop on a big virtual screen, for Cardboard-style
-headsets such as the VR Shinecon. Driven by a Switch Pro or Xbox controller.
+Console games, YouTube, your own videos and music, your laptop and a command line
+on a big virtual screen, for Cardboard-style headsets such as the VR Shinecon. Driven by a Switch Pro or Xbox controller.
 A fork of [NovaVR](https://github.com/dhilipmpms/NovaVR) (GPL-3.0), using
-[NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) and Media3.
-Needs Android 14+ for games; no Google Play Services.
+[NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor), Media3 and
+[LibretroDroid](https://github.com/Swordfish90/LibretroDroid). Needs Android 14+
+to show other apps; no Google Play Services.
 
 | In the menu, YouTube and laptop | |
 |---|---|
@@ -13,7 +14,7 @@ Needs Android 14+ for games; no Google Play Services.
 | L / R, ZL / ZR | Screen size, distance |
 | X | Search |
 
-| In a game (needs "Controller shortcuts") | |
+| In another app (needs "Controller shortcuts") | |
 |---|---|
 | Home, or both sticks pressed | Recentre |
 | Home + L / R, Home + ZL / ZR | Screen size, distance |
@@ -23,7 +24,52 @@ Needs Android 14+ for games; no Google Play Services.
 
 Looking away for about 3 seconds also recentres.
 
-## Games
+## Console games
+
+**Games → Console games** plays the games in one folder of your choice, with
+emulator cores inside ShineView: no other app and no screen sharing. Choose the
+folder once on the phone. Subfolders and .zip files work too. ShineView comes
+without games.
+
+| Console | Files | Core (licence) |
+|---|---|---|
+| NES | nes, fds, unf | [FCEUmm](https://github.com/libretro/libretro-fceumm) (GPL-2.0+) |
+| Super Nintendo | sfc, smc, swc, fig | [Supafaust](https://github.com/libretro/supafaust) (GPL-2.0+) |
+| Nintendo 64 | n64, z64, v64 | [Mupen64Plus-Next](https://github.com/libretro/mupen64plus-libretro-nx) (GPL-2.0) |
+| Game Boy, Color | gb, gbc | [Gambatte](https://github.com/libretro/gambatte-libretro) (GPL-2.0) |
+| Game Boy Advance | gba | [mGBA](https://github.com/libretro/mgba) (MPL-2.0) |
+| Mega Drive, Master System, Game Gear, 32X | md, gen, smd, sms, gg, 32x | [BlastEm](https://github.com/libretro/blastem) (GPL-3.0+) |
+| PlayStation | cue + bin, chd, pbp | [PCSX ReARMed](https://github.com/libretro/pcsx_rearmed) (GPL-2.0) |
+| PC Engine | pce | [Beetle PCE Fast](https://github.com/libretro/beetle-pce-fast-libretro) (GPL-2.0) |
+| Atari 2600 | a26 | [Stella](https://github.com/stella-emu/stella) (GPL-2.0) |
+
+Minus and plus together (or Home + plus, Esc) open the menu: save this moment,
+return to it, double speed, restart, leave. The games' own saves are kept by
+themselves. Home + L / R / ZL / ZR move the screen as everywhere else. Keyboard:
+arrows, X = A, Z = B, S = X, A = Y, Q / W = L / R, Enter = Start, Backspace = Select.
+
+Other consoles (PSP, DS, 3DS, PC games) run in their own apps, see below.
+
+## My media
+
+Videos and music on the phone or its SD card. L / R switches between them.
+Left / right skips 10 seconds, up / down a minute, or a song. Videos continue
+where you stopped.
+
+## Terminal
+
+Shows the command line of [Termux](https://termux.dev), which has to be
+installed. Press A once to connect: ShineView types a small script
+(`app/src/main/assets/termux-connect.sh`) into Termux, which connects back over a
+port only the phone itself can reach. Both sides prove that they know the same
+random key. Without "Controller shortcuts", paste the command as the page
+explains. The shell keeps running while you do something else in ShineView.
+
+Y types, A is Enter, the arrows find earlier commands, X is Ctrl+C, L is Tab,
+ZL / ZR scroll, B returns to the menu. A keyboard works directly; Ctrl+Alt+M
+leaves.
+
+## Other games and apps
 
 The Games page lists installed emulators, games and Termux, last used first;
 **All apps** shows everything else. Press A to open one. Nothing has to be
@@ -53,39 +99,6 @@ In a game: Ctrl+Alt + R recentre, + / - size, Up / Down distance, M menu,
 C direct mouse (the game gets the real mouse; meant for PC games). The mouse
 needs "Controller shortcuts"; keys work without it.
 
-## Fedora
-
-The Fedora tile shows a Fedora 44 KDE desktop that runs on the phone itself, in
-[Termux](https://termux.dev) through proot. It is not a virtual machine: there
-is no Linux kernel of its own, no systemd and no graphics acceleration.
-
-Open the tile and press A to install it (6 GB of storage, about 1.5 GB download);
-afterwards A starts it. ShineView types the commands into Termux itself. Without
-"Controller shortcuts", follow the steps shown and type `fedora` in Termux.
-`fedora shell` opens a command line. The setup script is `app/src/main/assets/fedora-setup.sh`.
-
-| Controller | |
-|---|---|
-| Left stick | Pointer |
-| A / X | Click / right-click |
-| Up / Down | Scroll |
-| Y | Type text |
-| + | Enter |
-| B | Back to the menu; Fedora keeps running |
-
-A mouse and keyboard work directly; Ctrl+Alt+M returns to the menu.
-
-KDE and Qt stay at Fedora 44's original version (6.6), the last with an X11
-session, because newer KDE needs GPU access. Other packages get updates. The
-desktop is only reachable from the phone itself and asks for a random password.
-
-Firefox runs without its own sandbox, which needs a real Linux kernel. Use it for
-sites you trust, not for banking or passwords.
-
-Android stops apps that run more than 32 background processes, which KDE can
-reach. To lift the limit, over USB:
-`adb shell settings put global settings_enable_monitor_phantom_procs false`
-
 ## Laptop
 
 Run `laptop/shineview-laptop` (Linux, PipeWire, GStreamer), then open Laptop in
@@ -94,14 +107,17 @@ laptop's certificate when pairing, so pair on a network you trust.
 
 ## Build
 
-`./gradlew assembleStandardRelease` with JDK 21, Android platform 37 and NDK 29.
+`tools/fetch-cores.sh && ./gradlew assembleStandardRelease` with JDK 21, Android
+platform 37 and NDK 29. The script downloads seven emulator cores as the
+[Lemuroid project](https://github.com/Swordfish90/LemuroidCores/tree/1.17.0)
+publishes them, and builds Supafaust and BlastEm from source, because the more
+common cores for those consoles forbid commercial use.
 
 `tools/fetch-apps.sh && ./gradlew assembleFullRelease` builds the all-in-one
 version. It also carries the unmodified official APKs of
 [Termux 0.118.3](https://github.com/termux/termux-app/tree/v0.118.3) and
 [Lemuroid 1.17.0](https://github.com/Swordfish90/Lemuroid/tree/1.17.0), both
-GPL-3.0, and offers to install them on ShineView's start page. Fedora is not
-included: it is downloaded when you install it from the Fedora tile. Signing
+GPL-3.0, and offers to install them on ShineView's start page. Signing
 uses `keystore.properties`; keep that file and `shineview.jks`, since updates
 must be signed with the same key.
 

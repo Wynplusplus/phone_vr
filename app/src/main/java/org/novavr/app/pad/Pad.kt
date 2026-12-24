@@ -97,7 +97,7 @@ class PadMappings(context: Context) {
         cache.remove(key(device))
     }
 
-    private fun learned(device: InputDevice) =
+    fun learned(device: InputDevice) =
         cache.getOrPut(key(device)) { decode(prefs.getString(key(device), null)) }
 
     private fun key(d: InputDevice) = "${d.vendorId}:${d.productId}:${d.name}"

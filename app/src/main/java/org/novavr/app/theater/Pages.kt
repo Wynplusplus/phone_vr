@@ -37,6 +37,9 @@ interface TheaterHost {
     fun startGame(packageName: String?, command: String? = null, onTyped: () -> Unit = {})
     fun resumeGame()
     fun endGame()
+    /** What a button does outside the pages: recentre, screen size and distance. */
+    fun adjust(pad: Pad)
+    fun chooseGameFolder()
 }
 
 /** One in-headset screen. All calls on the main thread. */
@@ -65,6 +68,11 @@ abstract class Page(protected val host: TheaterHost) {
     open fun onPadButton(pad: Pad, down: Boolean) = Unit
     /** Presses and releases of a real keyboard. @return true if used. */
     open fun onRawKey(event: KeyEvent): Boolean = false
+    /** The page plays a game: it gets the controller as it is, through [onGameKey] and [onGameMotion]. */
+    open val wantsGamepad = false
+    /** @return true if used. */
+    open fun onGameKey(event: KeyEvent, pad: Pad?): Boolean = false
+    open fun onGameMotion(event: android.view.MotionEvent) = Unit
     /** Mouse wheel: 1 = up, -1 = down. */
     open fun onWheel(direction: Int) {
         onPad(if (direction > 0) Pad.UP else Pad.DOWN)
@@ -73,10 +81,11 @@ abstract class Page(protected val host: TheaterHost) {
 
 class HomePage(host: TheaterHost) : Page(host) {
     private val tiles = listOf(
-        Triple("Games", "Emulators, Termux and other apps", { h: TheaterHost -> GamesPage(h) }),
+        Triple("Games", "Console games, emulators, apps", { h: TheaterHost -> GamesPage(h) }),
         Triple("YouTube", "Search and watch, no account", ::YouTubePage),
+        Triple("My media", "Videos and music on this phone", { h: TheaterHost -> MediaPage(h) }),
         Triple("Laptop", "Mirror your computer's screen", ::LaptopPage),
-        Triple("Fedora", "KDE desktop on this phone", ::FedoraPage),
+        Triple("Terminal", "Termux command line", ::TerminalPage),
         Triple("Settings", "Screen size, focus and lenses", ::SettingsPage),
     )
     private var focus = 0
@@ -85,11 +94,9 @@ class HomePage(host: TheaterHost) : Page(host) {
         p.background()
         p.frame("ShineView", "A  Open     Y  Recentre     L / R  Screen size     ZL / ZR  Distance")
         tiles.forEachIndexed { i, (title, subtitle) ->
-            // Three above, two below.
-            val top = i < TOP_ROW
-            val w = if (top) 376f else 572f
-            val x = 56f + (if (top) i else i - TOP_ROW) * (w + 20f)
-            val y = if (top) 130f else 382f
+            val w = 376f
+            val x = 56f + i % COLUMNS * (w + 20f)
+            val y = 130f + i / COLUMNS * 252f
             p.box(x, y, w, 226f, if (i == focus) Painter.CARD_FOCUS else Painter.CARD)
             if (i == focus) p.focusRing(x, y, w, 226f)
             p.target(x, y, w, 226f, hover = { focus = i }) { focus = i; onPad(Pad.CONFIRM) }
@@ -100,10 +107,10 @@ class HomePage(host: TheaterHost) : Page(host) {
 
     override fun onPad(pad: Pad): Boolean {
         when (pad) {
-            Pad.LEFT -> if (focus != 0 && focus != TOP_ROW) focus--
-            Pad.RIGHT -> if (focus != TOP_ROW - 1 && focus != tiles.lastIndex) focus++
-            Pad.UP -> if (focus >= TOP_ROW) focus = if (focus == TOP_ROW) 0 else TOP_ROW - 1
-            Pad.DOWN -> if (focus < TOP_ROW) focus = if (focus == TOP_ROW - 1) tiles.lastIndex else TOP_ROW
+            Pad.LEFT -> if (focus % COLUMNS > 0) focus--
+            Pad.RIGHT -> if (focus % COLUMNS < COLUMNS - 1) focus++
+            Pad.UP -> if (focus >= COLUMNS) focus -= COLUMNS
+            Pad.DOWN -> if (focus < COLUMNS) focus += COLUMNS
             Pad.CONFIRM -> host.push(tiles[focus].third(host))
             Pad.SEARCH -> host.push(YouTubePage(host))
             Pad.MENU -> host.push(SettingsPage(host))
@@ -114,7 +121,7 @@ class HomePage(host: TheaterHost) : Page(host) {
     }
 
     private companion object {
-        const val TOP_ROW = 3
+        const val COLUMNS = 3
     }
 }
 
@@ -128,6 +135,7 @@ class GamesPage(host: TheaterHost, private val all: Boolean = false) : Page(host
 
     private sealed interface Tile
     private data object Resume : Tile
+    private data object Console : Tile
     private class App(val app: GameApp) : Tile
     private data object Other : Tile
 
@@ -135,6 +143,7 @@ class GamesPage(host: TheaterHost, private val all: Boolean = false) : Page(host
 
     private fun tiles(): List<Tile> = buildList {
         if (running && !all) add(Resume)
+        if (!all) add(Console)
         apps?.forEach { add(App(it)) }
         if (!all) add(Other)
     }
@@ -150,7 +159,7 @@ class GamesPage(host: TheaterHost, private val all: Boolean = false) : Page(host
         p.background()
         p.frame(if (all) "All apps" else "Games", if (running) "A  Open     X  End paused game     B  Back" else "A  Open     B  Back")
         val tiles = tiles()
-        if (tiles.isEmpty()) return // still loading
+        if (tiles.isEmpty() || apps == null) return // still loading
         focus = focus.coerceIn(tiles.indices)
         val row = focus / COLUMNS
         firstRow = firstRow.coerceIn((row - 1).coerceAtLeast(0), row)
@@ -164,11 +173,13 @@ class GamesPage(host: TheaterHost, private val all: Boolean = false) : Page(host
             p.target(x, y, 372f, 246f, hover = { focus = i }) { focus = i; onPad(Pad.CONFIRM) }
             val (title, subtitle) = when (tile) {
                 Resume -> "Resume" to (ScreenMirrorService.sessionApp?.let(store::name) ?: "Paused game")
+                Console -> "Console games" to "Built-in emulator"
                 is App -> tile.app.name to tile.app.subtitle
                 Other -> "All apps" to "Any app on the phone"
             }
             when (tile) {
                 Resume -> p.text("▶", x + 186f, y + 118f, 96f, Painter.GOOD, align = android.graphics.Paint.Align.CENTER)
+                Console -> drawGamepad(p, x + 186f, y + 78f)
                 is App -> tile.app.icon?.let { p.bitmap(it, x + 130f, y + 22f, 112f, 112f) }
                 Other -> p.text("+", x + 186f, y + 118f, 110f, Painter.DIM, align = android.graphics.Paint.Align.CENTER)
             }
@@ -176,6 +187,14 @@ class GamesPage(host: TheaterHost, private val all: Boolean = false) : Page(host
             p.text(title, x + 186f, y + 180f, 36f, bold = true, maxWidth = 340f, align = center)
             p.text(subtitle, x + 186f, y + 220f, 26f, Painter.DIM, maxWidth = 340f, align = center)
         }
+    }
+
+    private fun drawGamepad(p: Painter, x: Float, y: Float) {
+        p.box(x - 80f, y - 42f, 160f, 84f, Painter.ACCENT, 42f)
+        p.box(x - 58f, y - 7f, 42f, 14f, Painter.CARD, 4f)
+        p.box(x - 44f, y - 21f, 14f, 42f, Painter.CARD, 4f)
+        p.box(x + 14f, y - 2f, 20f, 20f, Painter.CARD, 10f)
+        p.box(x + 38f, y - 18f, 20f, 20f, Painter.CARD, 10f)
     }
 
     override fun onPad(pad: Pad): Boolean {
@@ -188,6 +207,7 @@ class GamesPage(host: TheaterHost, private val all: Boolean = false) : Page(host
             Pad.DOWN -> focus = (focus + COLUMNS).coerceAtMost(tiles.lastIndex)
             Pad.CONFIRM -> when (val tile = tiles[focus.coerceIn(tiles.indices)]) {
                 Resume -> host.resumeGame()
+                Console -> host.push(LibraryPage(host))
                 is App -> if (running && ScreenMirrorService.sessionApp == tile.app.packageName) {
                     host.resumeGame()
                 } else if (VrLauncher.current != null) {

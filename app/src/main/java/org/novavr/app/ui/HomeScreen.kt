@@ -15,6 +15,8 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.InputDevice
 import android.view.KeyEvent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -59,6 +61,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.novavr.app.emulator.GameLibrary
+import org.novavr.app.media.MediaLibrary
 import org.novavr.app.BuildConfig
 import org.novavr.app.R
 import org.novavr.app.setup.IncludedApps
@@ -105,7 +109,20 @@ fun HomeScreen(
     val context = LocalContext.current
     var overlayAllowed by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var shortcutsOn by remember { mutableStateOf(NovaAccessibilityService.isEnabledInSettings(context)) }
+    val library = remember { GameLibrary(context) }
+    val media = remember { MediaLibrary(context) }
+    var gameFolder by remember { mutableStateOf(library.folder) }
+    var mediaAllowed by remember { mutableStateOf(media.allowed(audio = false) && media.allowed(audio = true)) }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) library.useFolder(tree)
+        gameFolder = library.folder
+    }
+    val askMedia = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        mediaAllowed = media.allowed(audio = false) && media.allowed(audio = true)
+    }
     LifecycleResumeEffect(Unit) {
+        gameFolder = library.folder
+        mediaAllowed = media.allowed(audio = false) && media.allowed(audio = true)
         overlayAllowed = Settings.canDrawOverlays(context)
         shortcutsOn = NovaAccessibilityService.isEnabledInSettings(context)
         onPauseOrDispose { }
@@ -130,8 +147,8 @@ fun HomeScreen(
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            BigButton("Enter VR", "YouTube, laptop screen and menu", R.drawable.ic_vr, onEnterVr)
-            BigButton("Play a game in VR", if (shortcutsOn) "Emulators, Termux and other apps" else "Choose “A single app”, then your emulator", R.drawable.ic_cast) { onStartGame(null) }
+            BigButton("Enter VR", "Games, YouTube, media, laptop and terminal", R.drawable.ic_vr, onEnterVr)
+            BigButton("Play another app in VR", if (shortcutsOn) "Emulators, Termux and other apps" else "Choose “A single app”, then your emulator", R.drawable.ic_cast) { onStartGame(null) }
             GameRow(onStartGame)
             if (mirrorState is MirrorState.Failed) {
                 Text(mirrorState.message, color = NovaColors.Error, style = MaterialTheme.typography.bodyMedium)
@@ -140,6 +157,17 @@ fun HomeScreen(
         }
 
         IncludedAppsCard()
+
+        SectionCard("Games and media") {
+            Permission(
+                "Game folder", "The folder with your console games, for the built-in emulator. ShineView can read only this folder.",
+                gameFolder != null, on = "Chosen ✓", off = "Choose",
+            ) { pickFolder.launch(null) }
+            if (gameFolder != null) TextButton(onClick = { pickFolder.launch(null) }) { Text("Choose another game folder") }
+            Permission("Videos and music", "Lists the media on this phone under “My media”.", mediaAllowed) {
+                askMedia.launch(MediaLibrary.permissions)
+            }
+        }
 
         SectionCard("Controller") {
             if (controllers.isEmpty()) {
@@ -207,13 +235,14 @@ fun HomeScreen(
         SectionCard("Good to know") {
             Text(
                 "• Laptop: start “ShineView Laptop” there, then open Laptop in VR.\n" +
+                    "• Terminal: shows Termux's command line in VR.\n" +
                     "• NewPipe: Share a video → ShineView plays it in VR.\n" +
                     "• Look away from the screen for 3 seconds to recentre it.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
         Text(
-            "Version ${BuildConfig.VERSION_NAME} · GPL-3.0 · Built on NovaVR, Google Cardboard and NewPipe Extractor",
+            "Version ${BuildConfig.VERSION_NAME} · GPL-3.0 · Built on NovaVR, Google Cardboard, NewPipe Extractor, LibretroDroid, libretro cores and Termux's terminal",
             style = MaterialTheme.typography.bodySmall,
             color = NovaColors.TextSecondary,
         )

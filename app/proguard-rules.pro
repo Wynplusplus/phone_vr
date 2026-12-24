@@ -10,3 +10,6 @@
 -dontwarn java.beans.**
 -dontwarn jdk.dynalink.**
 -dontwarn com.google.re2j.**
+
+# LibretroDroid reads these classes from native code.
+-keep class com.swordfish.libretrodroid.** { *; }

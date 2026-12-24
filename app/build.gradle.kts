@@ -20,8 +20,8 @@ android {
         applicationId = "org.shineview.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 6
-        versionName = "1.5.0"
+        versionCode = 7
+        versionName = "1.6.0"
 
         // One APK containing all supported architectures.
         ndk {
@@ -87,6 +87,8 @@ android {
     }
 
     packaging {
+        // The emulator opens its cores as files; this also makes the APK smaller.
+        jniLibs.useLegacyPackaging = true
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
 
@@ -100,6 +102,13 @@ android {
 val includedApps = listOf("com.termux", "com.swordfish.lemuroid").map { file("src/full/assets/apps/$it.apk") }
 tasks.matching { it.name == "preFullDebugBuild" || it.name == "preFullReleaseBuild" }.configureEach {
     doFirst { check(includedApps.all(File::exists)) { "Run tools/fetch-apps.sh first" } }
+}
+
+val cores = listOf(
+    "fceumm", "mednafen_supafaust", "mupen64plus_next_gles3", "gambatte", "mgba", "blastem", "pcsx_rearmed", "mednafen_pce_fast", "stella",
+).flatMap { core -> listOf("arm64-v8a", "x86_64").map { file("src/main/jniLibs/$it/lib${core}_libretro_android.so") } }
+tasks.matching { it.name == "preBuild" }.configureEach {
+    doFirst { check(cores.all(File::exists)) { "Run tools/fetch-cores.sh first" } }
 }
 
 kotlin {
@@ -131,6 +140,10 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.hls)
+
+    // Built-in emulator (libretro cores: tools/fetch-cores.sh) and terminal.
+    implementation(libs.libretrodroid)
+    implementation(libs.termux.terminal)
     coreLibraryDesugaring(libs.desugar)
 
     testImplementation(libs.junit)

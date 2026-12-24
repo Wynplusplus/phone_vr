@@ -23,6 +23,8 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import org.novavr.app.emulator.GameLibrary
 import androidx.activity.OnBackPressedCallback
 import androidx.compose.runtime.snapshotFlow
 import androidx.core.view.WindowCompat
@@ -69,10 +71,18 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         private set
 
     /** Home would otherwise leave for the launcher; only the shortcut service can see it. */
-    private val homeFilter: (KeyEvent) -> Boolean = { event ->
+    private val homeFilter: (KeyEvent) -> Boolean = home@{ event ->
+        val page = pages.lastOrNull()
+        if (page?.wantsGamepad == true && event.keyCode == KeyEvent.KEYCODE_HOME && mappings.map(event) == Pad.HOME) {
+            return@home page.onGameKey(event, Pad.HOME)
+        }
         (event.keyCode == KeyEvent.KEYCODE_HOME && mappings.map(event) == Pad.HOME).also {
             if (it && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) onPad(Pad.HOME)
         }
+    }
+
+    private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) GameLibrary(this).useFolder(tree) // the page looks again when shown
     }
 
     private val repeat = object : Runnable {
@@ -172,6 +182,7 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         if (intent.action == ACTION_FIT) push(FitPage(this))
         if (intent.action == ACTION_TYPE) typeInGame()
         if (intent.action == ACTION_GAMES) push(GamesPage(this))
+        if (intent.action == ACTION_TERMINAL) push(TerminalPage(this))
         handleShare(intent)
     }
 
@@ -180,6 +191,7 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         if (intent.action == ACTION_FIT && pages.lastOrNull() !is FitPage) push(FitPage(this))
         if (intent.action == ACTION_TYPE) typeInGame()
         if (intent.action == ACTION_GAMES) { while (pages.size > 1) pop(); push(GamesPage(this)) }
+        if (intent.action == ACTION_TERMINAL && pages.lastOrNull() !is TerminalPage) push(TerminalPage(this))
         handleShare(intent)
     }
 
@@ -290,21 +302,28 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         if (MirrorStatus.state.value is MirrorState.Active) startService(ScreenMirrorService.stopIntent(this))
     }
 
+    override fun chooseGameFolder() = try {
+        folderPicker.launch(null)
+    } catch (_: android.content.ActivityNotFoundException) {
+        Toast.makeText(this, "This phone has no folder picker", Toast.LENGTH_LONG).show()
+    }
+
+    override fun adjust(pad: Pad) {
+        when (pad) {
+            Pad.RECENTER, Pad.HOME -> session.recenter()
+            Pad.L -> session.adjustScreenSize(-1)
+            Pad.R -> session.adjustScreenSize(1)
+            Pad.ZL -> session.adjustScreenDistance(-1)
+            Pad.ZR -> session.adjustScreenDistance(1)
+            else -> Unit
+        }
+    }
+
     // Input --------------------------------------------------------------------
 
     private fun onPad(pad: Pad) {
         val page = pages.lastOrNull() ?: return
-        if (!page.onPad(pad)) {
-            when (pad) {
-                Pad.BACK -> pop()
-                Pad.RECENTER, Pad.HOME -> session.recenter()
-                Pad.L -> session.adjustScreenSize(-1)
-                Pad.R -> session.adjustScreenSize(1)
-                Pad.ZL -> session.adjustScreenDistance(-1)
-                Pad.ZR -> session.adjustScreenDistance(1)
-                else -> Unit
-            }
-        }
+        if (!page.onPad(pad)) if (pad == Pad.BACK) pop() else adjust(pad)
         invalidate()
     }
 
@@ -312,6 +331,9 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // The phone's own back gesture goes through onBackPressedDispatcher instead.
         val phoneBack = event.keyCode == KeyEvent.KEYCODE_BACK && event.device?.isVirtual != false
+        pages.lastOrNull()?.let {
+            if (it.wantsGamepad && !phoneBack && it.onGameKey(event, mappings.map(event))) return true
+        }
         val keyboard = event.device?.isVirtual == false && !KeyEvent.isGamepadButton(event.keyCode)
         if (keyboard && event.action == KeyEvent.ACTION_DOWN && pages.lastOrNull()?.onKey(event) == true) {
             invalidate()
@@ -398,6 +420,7 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) || event.action != MotionEvent.ACTION_MOVE) {
             return super.dispatchGenericMotionEvent(event)
         }
+        pages.lastOrNull()?.takeIf { it.wantsGamepad }?.let { it.onGameMotion(event); return true }
         val before = axes.held
         if (pages.lastOrNull()?.wantsPointer == true) {
             stickX = event.getAxisValue(MotionEvent.AXIS_X)
@@ -443,6 +466,8 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         private const val ACTION_FIT = "org.shineview.app.FIT"
         private const val ACTION_TYPE = "org.shineview.app.TYPE"
         private const val ACTION_GAMES = "org.shineview.app.GAMES"
+        private const val ACTION_TERMINAL = "org.shineview.app.TERMINAL"
+        fun terminalIntent(context: Context) = intent(context).setAction(ACTION_TERMINAL)
         fun typeIntent(context: Context) = intent(context).setAction(ACTION_TYPE)
         fun gamesIntent(context: Context) = intent(context).setAction(ACTION_GAMES)
         fun fitIntent(context: Context) = intent(context).setAction(ACTION_FIT)

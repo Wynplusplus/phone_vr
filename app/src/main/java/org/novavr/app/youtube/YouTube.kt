@@ -157,10 +157,10 @@ object YouTube {
 }
 
 /** Recently watched videos with their resume position. Stays on the phone. */
-class WatchHistory(context: Context) {
+class WatchHistory(context: Context, name: String = "watch_history", private val limit: Int = 24) {
     class Entry(val video: Video, val positionMs: Long)
 
-    private val prefs = context.applicationContext.getSharedPreferences("watch_history", Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
 
     fun entries(): List<Entry> = runCatching {
         val a = JSONArray(prefs.getString("items", "[]"))
@@ -180,7 +180,7 @@ class WatchHistory(context: Context) {
     fun save(video: Video, positionMs: Long) {
         val all = listOf(Entry(video, positionMs)) + entries().filter { it.video.url != video.url }
         val json = JSONArray()
-        all.take(24).forEach {
+        all.take(limit).forEach {
             json.put(
                 JSONObject().put("url", it.video.url).put("title", it.video.title).put("channel", it.video.channel)
                     .put("seconds", it.video.seconds).put("thumb", it.video.thumbnail.orEmpty()).put("pos", it.positionMs),
