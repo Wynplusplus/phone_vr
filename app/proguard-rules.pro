@@ -1,2 +1,12 @@
 # NovaVR release rules. Cardboard JNI rules ship with the :cardboard module
 # (cardboard/consumer-rules.pro).
+
+# NewPipe Extractor (JavaScript engine for YouTube signatures).
+-keep class org.mozilla.javascript.** { *; }
+-keep class org.mozilla.classfile.ClassFileWriter
+-keep class org.schabi.newpipe.extractor.timeago.patterns.** { *; }
+-dontwarn org.mozilla.javascript.**
+-dontwarn javax.script.**
+-dontwarn java.beans.**
+-dontwarn jdk.dynalink.**
+-dontwarn com.google.re2j.**

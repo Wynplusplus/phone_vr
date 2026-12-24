@@ -5,10 +5,13 @@
  */
 package org.novavr.app
 
+import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -27,9 +31,12 @@ import org.novavr.app.mirror.MirrorLauncherDialogs
 import org.novavr.app.mirror.MirrorStatus
 import org.novavr.app.mirror.ScreenMirrorService
 import org.novavr.app.mirror.rememberMirrorLauncher
-import org.novavr.app.settings.VRSettingsRepository
+import org.novavr.app.pad.PadMappings
+import org.novavr.app.theater.TheaterActivity
 import org.novavr.app.ui.CalibrationScreen
 import org.novavr.app.ui.HomeScreen
+import org.novavr.app.ui.PadWizard
+import org.novavr.app.ui.PadWizardScreen
 import org.novavr.app.ui.SettingsScreen
 import org.novavr.app.ui.theme.NovaVRTheme
 import org.novavr.app.utils.DeviceInfo
@@ -37,94 +44,110 @@ import org.novavr.app.vr.VRActivity
 import org.novavr.cardboard.CardboardNative
 import org.novavr.cardboard.DeviceParams
 
-private enum class Destination { HOME, SETTINGS, CALIBRATION }
+private enum class Destination { HOME, SETTINGS, CALIBRATION, CONTROLLER }
 
 class MainActivity : ComponentActivity() {
 
+    private var wizard by mutableStateOf<PadWizard?>(null)
+    private var gameRequested by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        val dark = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = dark, navigationBarStyle = dark)
         super.onCreate(savedInstanceState)
-        val repository = novaApp.settings
+        if (savedInstanceState == null) onAction(intent)
 
         setContent {
             NovaVRTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    NovaVRApp(
-                        repository = repository,
-                        onStartVr = { calibration -> startActivity(VRActivity.intent(this, calibration)) },
-                        onReturnToVr = {
-                            // Reveal the shared app below NovaVR, then show VR over it.
-                            moveTaskToBack(true)
-                            startService(ScreenMirrorService.showVrIntent(this))
-                        },
-                        onStopMirroring = { startService(ScreenMirrorService.stopIntent(this)) },
-                    )
+                    ShineViewApp()
                 }
             }
         }
     }
-}
 
-@Composable
-private fun NovaVRApp(
-    repository: VRSettingsRepository,
-    onStartVr: (calibration: Boolean) -> Unit,
-    onReturnToVr: () -> Unit,
-    onStopMirroring: () -> Unit,
-) {
-    val settings by repository.settings.collectAsStateWithLifecycle()
-    val mirrorState by MirrorStatus.state.collectAsStateWithLifecycle()
-    // Once mirroring starts, NovaVR steps aside so the shared app stays visible.
-    val mirrorLauncher = rememberMirrorLauncher()
-    MirrorLauncherDialogs(mirrorLauncher)
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val deviceInfo = remember { DeviceInfo.query(context) }
-    val profileLensSeparationMm = remember {
-        runCatching {
-            CardboardNative.initialize(context)
-            DeviceParams.describe(CardboardNative.headsetProfileParams())?.interLensDistanceMm
-        }.getOrNull()
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        onAction(intent)
     }
-    var destination by rememberSaveable { mutableStateOf(Destination.HOME) }
 
-    BackHandler(enabled = destination != Destination.HOME) { destination = Destination.HOME }
+    private fun onAction(intent: Intent) {
+        if (intent.action == ACTION_START_GAME) gameRequested = true
+    }
 
-    Crossfade(targetState = destination, label = "navigation", modifier = Modifier.safeDrawingPadding()) { screen ->
-        when (screen) {
-            Destination.HOME -> HomeScreen(
-                settings = settings,
-                deviceInfo = deviceInfo,
-                mirrorState = mirrorState,
-                mirroringSupported = ScreenMirrorService.isSupported,
-                onStartMirroring = mirrorLauncher::start,
-                onStopMirroring = onStopMirroring,
-                onReturnToVr = onReturnToVr,
-                onDismissMirrorError = MirrorStatus::clearError,
-                onStartTestPattern = { onStartVr(false) },
-                onDisplayModeChange = { mode -> repository.update { it.copy(displayMode = mode) } },
-                onScreenSizeChange = { v -> repository.update { it.copy(screenDiagonalInches = v) } },
-                onScreenDistanceChange = { v -> repository.update { it.copy(screenDistanceMeters = v) } },
-                onOpenCalibration = { destination = Destination.CALIBRATION },
-                onOpenSettings = { destination = Destination.SETTINGS },
-            )
+    @android.annotation.SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        wizard?.onKey(event) == true || super.dispatchKeyEvent(event)
 
-            Destination.SETTINGS -> SettingsScreen(
-                settings = settings,
-                deviceInfo = deviceInfo,
-                profileLensSeparationMm = profileLensSeparationMm,
-                onUpdate = repository::update,
-                onReset = repository::resetToDefaults,
-                onBack = { destination = Destination.HOME },
-            )
-
-            Destination.CALIBRATION -> CalibrationScreen(
-                settings = settings,
-                deviceInfo = deviceInfo,
-                profileLensSeparationMm = profileLensSeparationMm,
-                onUpdate = repository::update,
-                onStartEyeTest = { onStartVr(true) },
-                onBack = { destination = Destination.HOME },
-            )
+    @Composable
+    private fun ShineViewApp() {
+        val repository = novaApp.settings
+        val settings by repository.settings.collectAsStateWithLifecycle()
+        val mirrorState by MirrorStatus.state.collectAsStateWithLifecycle()
+        val mirrorLauncher = rememberMirrorLauncher()
+        MirrorLauncherDialogs(mirrorLauncher)
+        LaunchedEffect(gameRequested) {
+            if (gameRequested) {
+                gameRequested = false
+                mirrorLauncher.start()
+            }
         }
+        val deviceInfo = remember { DeviceInfo.query(this) }
+        val profileLensSeparationMm = remember {
+            runCatching {
+                CardboardNative.initialize(this)
+                DeviceParams.describe(CardboardNative.headsetProfileParams())?.interLensDistanceMm
+            }.getOrNull()
+        }
+        var destination by rememberSaveable { mutableStateOf(Destination.HOME) }
+        val goHome = { wizard = null; destination = Destination.HOME }
+
+        BackHandler(enabled = destination != Destination.HOME) { goHome() }
+
+        Crossfade(targetState = destination, label = "navigation", modifier = Modifier.safeDrawingPadding()) { screen ->
+            when (screen) {
+                Destination.HOME -> HomeScreen(
+                    mirrorState = mirrorState,
+                    onEnterVr = { startActivity(TheaterActivity.intent(this)) },
+                    onStartGame = mirrorLauncher::start,
+                    onReturnToGame = {
+                        moveTaskToBack(true)
+                        startService(ScreenMirrorService.showVrIntent(this))
+                    },
+                    onStopGame = { startService(ScreenMirrorService.stopIntent(this)) },
+                    onDismissError = MirrorStatus::clearError,
+                    onSetUpController = { pad ->
+                        wizard = PadWizard(pad, PadMappings(this), goHome)
+                        destination = Destination.CONTROLLER
+                    },
+                    onFitHeadset = { destination = Destination.CALIBRATION },
+                    onAdvanced = { destination = Destination.SETTINGS },
+                )
+
+                Destination.CONTROLLER -> wizard?.let { PadWizardScreen(it, onBack = goHome) }
+
+                Destination.SETTINGS -> SettingsScreen(
+                    settings = settings,
+                    deviceInfo = deviceInfo,
+                    profileLensSeparationMm = profileLensSeparationMm,
+                    onUpdate = repository::update,
+                    onReset = repository::resetToDefaults,
+                    onBack = goHome,
+                )
+
+                Destination.CALIBRATION -> CalibrationScreen(
+                    settings = settings,
+                    deviceInfo = deviceInfo,
+                    profileLensSeparationMm = profileLensSeparationMm,
+                    onUpdate = repository::update,
+                    onStartEyeTest = { startActivity(VRActivity.intent(this, calibration = true)) },
+                    onBack = goHome,
+                )
+            }
+        }
+    }
+
+    companion object {
+        const val ACTION_START_GAME = "org.shineview.app.START_GAME"
     }
 }

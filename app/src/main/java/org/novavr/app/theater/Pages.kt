@@ -1,0 +1,234 @@
+/*
+ * ShineView, based on NovaVR.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package org.novavr.app.theater
+
+import android.app.Activity
+import kotlinx.coroutines.CoroutineScope
+import org.novavr.app.mirror.MirrorSource
+import org.novavr.app.pad.Pad
+import org.novavr.app.settings.VRSettings
+import org.novavr.app.settings.VRSettingsRepository
+import kotlin.math.roundToInt
+
+/** What pages may ask of the headset shell. */
+interface TheaterHost {
+    val activity: Activity
+    val scope: CoroutineScope
+    val settings: VRSettingsRepository
+    /** Video output of players and decoders, shown on the virtual screen. */
+    val content: MirrorSource
+    fun push(page: Page)
+    fun pop()
+    /** Restarts the current page's work after its input changed. */
+    fun refresh()
+    /** Redraw the current page. */
+    fun invalidate()
+    fun startGame()
+}
+
+/** One in-headset screen. All calls on the main thread. */
+abstract class Page(protected val host: TheaterHost) {
+    /** The page shows [TheaterHost.content] behind its panel. */
+    open val showsContent = false
+    open val showsPanel = true
+    open fun onShow() = Unit
+    /** Covered by another page, or VR paused. */
+    open fun onHide() = Unit
+    open fun onClose() = Unit
+    abstract fun draw(p: Painter)
+    /** @return true if handled; unhandled BACK leaves the page. */
+    abstract fun onPad(pad: Pad): Boolean
+}
+
+class HomePage(host: TheaterHost) : Page(host) {
+    private val tiles = listOf(
+        Triple("Games", "GameHub, Lemuroid and any other app", ::GamesPage),
+        Triple("YouTube", "Search and watch, no account", ::YouTubePage),
+        Triple("Laptop", "Mirror your computer's screen", ::LaptopPage),
+        Triple("Settings", "Screen size, focus and lenses", ::SettingsPage),
+    )
+    private var focus = 0
+
+    override fun draw(p: Painter) {
+        p.background()
+        p.frame("ShineView", "A  Open     Y  Recentre     L / R  Screen size     ZL / ZR  Distance")
+        tiles.forEachIndexed { i, (title, subtitle) ->
+            val x = 56f + (i % 2) * 594f
+            val y = 130f + (i / 2) * 252f
+            p.box(x, y, 570f, 226f, if (i == focus) Painter.CARD_FOCUS else Painter.CARD)
+            if (i == focus) p.focusRing(x, y, 570f, 226f)
+            p.text(title, x + 36f, y + 100f, 54f, bold = true, maxWidth = 500f)
+            p.paragraph(subtitle, x + 36f, y + 152f, 29f, Painter.DIM, maxWidth = 500f, maxLines = 2)
+        }
+    }
+
+    override fun onPad(pad: Pad): Boolean {
+        when (pad) {
+            Pad.LEFT -> focus = focus and 2
+            Pad.RIGHT -> focus = focus or 1
+            Pad.UP -> focus = focus and 1
+            Pad.DOWN -> focus = focus or 2
+            Pad.CONFIRM -> host.push(tiles[focus].third(host))
+            Pad.SEARCH -> host.push(YouTubePage(host))
+            Pad.MENU -> host.push(SettingsPage(host))
+            Pad.BACK -> return true // leave through the phone, not by accident
+            else -> return false
+        }
+        return true
+    }
+}
+
+class GamesPage(host: TheaterHost) : Page(host) {
+    override fun draw(p: Painter) {
+        p.background()
+        p.frame("Games", "A  Choose a game     B  Back")
+        var y = p.paragraph(
+            "Android asks which app to share each time, and that question can only be answered on the phone. " +
+                "Take the phone out of the headset, then:",
+            56f, 160f, 34f, maxLines = 4,
+        ) + 16f
+        listOf(
+            "1.  Press A (or tap the screen) here.",
+            "2.  Choose “A single app”, then pick Lemuroid or GameHub.",
+            "3.  Put the phone back in. The controller now plays the game.",
+        ).forEach { y = p.paragraph(it, 56f, y, 34f, bold = true) + 6f }
+        p.paragraph(
+            "In the game:  Home = recentre,  Home + L / R = size,  Home + plus = this menu.\n" +
+                "(Needs “Controller shortcuts” switched on in the phone app. Looking away for 3 seconds also recentres.)",
+            56f, y + 26f, 28f, Painter.DIM,
+        )
+    }
+
+    override fun onPad(pad: Pad): Boolean {
+        if (pad != Pad.CONFIRM) return false
+        host.startGame()
+        return true
+    }
+}
+
+class SettingsPage(host: TheaterHost) : Page(host) {
+    private class Row(val title: String, val value: (VRSettings) -> String, val change: (VRSettings, Int) -> VRSettings)
+
+    private val rows = listOf(
+        Row("Screen size", { "${it.screenDiagonalInches.roundToInt()} inch" }) { s, d ->
+            s.copy(screenDiagonalInches = s.screenDiagonalInches + d * VRSettings.DIAGONAL_STEP)
+        },
+        Row("Screen distance", { "%.2f m".format(it.screenDistanceMeters) }) { s, d ->
+            s.copy(screenDistanceMeters = s.screenDistanceMeters + d * VRSettings.DISTANCE_STEP)
+        },
+        Row("Double image?  Lens spacing", { "%.0f mm".format(it.lensSeparationMm ?: 60f) }) { s, d ->
+            s.copy(lensSeparationMm = (s.lensSeparationMm ?: 60f) + d)
+        },
+        Row("Curved edges?  Lens correction", { "${(it.distortionScale * 100).roundToInt()} %" }) { s, d ->
+            s.copy(distortionScale = s.distortionScale + d * 0.1f)
+        },
+        Row("Lens to phone distance", { "%.0f mm".format(it.lensDistanceMm ?: VRSettings.DEFAULT_LENS_DISTANCE_MM) }) { s, d ->
+            s.copy(lensDistanceMm = (s.lensDistanceMm ?: VRSettings.DEFAULT_LENS_DISTANCE_MM) + d)
+        },
+        Row("Smoother motion (uses more battery)", { if (it.preferHighRefreshRate) "On" else "Off" }) { s, _ ->
+            s.copy(preferHighRefreshRate = !s.preferHighRefreshRate)
+        },
+        Row("Game picture quality", { "${(it.mirrorResolutionScale * 100).roundToInt()} %" }) { s, d ->
+            s.copy(mirrorResolutionScale = s.mirrorResolutionScale + d * 0.25f)
+        },
+        Row("YouTube quality", { "${it.maxVideoHeight}p" }) { s, d ->
+            val steps = listOf(480, 720, 1080)
+            s.copy(maxVideoHeight = steps[(steps.indexOf(s.maxVideoHeight) + d).coerceIn(0, 2)])
+        },
+        Row("Recentre when looking away", { if (it.autoRecenter) "On" else "Off" }) { s, _ ->
+            s.copy(autoRecenter = !s.autoRecenter)
+        },
+    )
+    private var focus = 0
+
+    override fun draw(p: Painter) {
+        p.background()
+        p.frame("Settings", "Left / Right  Change     B  Back")
+        val s = host.settings.current
+        rows.forEachIndexed { i, row ->
+            val y = 112f + i * 60f
+            if (i == focus) p.box(44f, y, 1192f, 56f, Painter.CARD_FOCUS, 14f)
+            p.text(row.title, 68f, y + 40f, 32f, maxWidth = 800f)
+            val v = row.value(s)
+            p.text(if (i == focus) "‹  $v  ›" else v, 1212f, y + 40f, 32f, bold = i == focus, align = android.graphics.Paint.Align.RIGHT)
+        }
+    }
+
+    override fun onPad(pad: Pad): Boolean {
+        when (pad) {
+            Pad.UP -> focus = (focus + rows.size - 1) % rows.size
+            Pad.DOWN -> focus = (focus + 1) % rows.size
+            Pad.LEFT -> host.settings.update { rows[focus].change(it, -1) }
+            Pad.RIGHT, Pad.CONFIRM -> host.settings.update { rows[focus].change(it, 1) }
+            else -> return false
+        }
+        return true
+    }
+}
+
+/** Full keyboard, or digits only for the pairing code. */
+class KeyboardPage(
+    host: TheaterHost,
+    private val title: String,
+    private val digits: Boolean = false,
+    private val maxLength: Int = 80,
+    private val onDone: (String) -> Unit,
+) : Page(host) {
+    private val rows = if (digits) listOf("123", "456", "789", "0") else
+        listOf("1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", "äöüß-.&'")
+    private var text = ""
+    private var row = if (digits) 0 else 1
+    private var col = 0
+
+    override fun draw(p: Painter) {
+        p.background()
+        p.frame(title, "A  Type     X  Delete     Y  Space     +  Done     B  Cancel")
+        p.box(56f, 112f, 1168f, 84f, Painter.CARD)
+        p.text(text + "|", 84f, 168f, 44f, bold = true)
+        rows.forEachIndexed { r, keys ->
+            val left = 640f - keys.length * 56f
+            keys.forEachIndexed { c, key ->
+                val x = left + c * 112f
+                val y = 220f + r * 88f
+                val on = r == row && c == col
+                p.box(x + 4, y, 104f, 80f, if (on) Painter.CARD_FOCUS else Painter.CARD, 14f)
+                if (on) p.focusRing(x + 4, y, 104f, 80f, 18f)
+                p.text(key.toString(), x + 56f, y + 55f, 42f, bold = on, align = android.graphics.Paint.Align.CENTER)
+            }
+        }
+    }
+
+    override fun onPad(pad: Pad): Boolean {
+        fun vertical(d: Int) {
+            // Keep the horizontal position between rows of different length.
+            val centre = col - rows[row].length / 2f
+            row = (row + d + rows.size) % rows.size
+            col = (centre + rows[row].length / 2f).toInt().coerceIn(rows[row].indices)
+        }
+        when (pad) {
+            Pad.UP -> vertical(-1)
+            Pad.DOWN -> vertical(1)
+            Pad.LEFT -> col = (col + rows[row].length - 1) % rows[row].length
+            Pad.RIGHT -> col = (col + 1) % rows[row].length
+            Pad.CONFIRM -> if (text.length < maxLength) {
+                text += rows[row][col]
+                if (digits && text.length == maxLength) done()
+            }
+            Pad.SEARCH -> text = text.dropLast(1)
+            Pad.RECENTER -> if (!digits) text += " "
+            Pad.MENU -> done()
+            else -> return false
+        }
+        return true
+    }
+
+    private fun done() {
+        val result = text.trim()
+        if (result.isEmpty()) return
+        host.pop()
+        onDone(result)
+        host.refresh()
+    }
+}

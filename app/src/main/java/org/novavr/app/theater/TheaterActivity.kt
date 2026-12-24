@@ -1,0 +1,286 @@
+/*
+ * ShineView, based on NovaVR.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package org.novavr.app.theater
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.view.GestureDetector
+import android.view.Gravity
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.compose.runtime.snapshotFlow
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
+import org.novavr.app.MainActivity
+import org.novavr.app.input.accessibility.NovaAccessibilityService
+import org.novavr.app.mirror.MirrorSource
+import org.novavr.app.novaApp
+import org.novavr.app.pad.Pad
+import org.novavr.app.pad.PadAxes
+import org.novavr.app.pad.PadMappings
+import org.novavr.app.vr.VRSession
+import org.novavr.app.youtube.YouTube
+
+/** The headset shell: menu, YouTube and laptop screen, entirely driven by a controller. */
+class TheaterActivity : ComponentActivity(), TheaterHost {
+    private lateinit var session: VRSession
+    private lateinit var panel: Panel
+    private lateinit var contentThread: HandlerThread
+    private lateinit var mappings: PadMappings
+    private val axes = PadAxes()
+    private val main = Handler(Looper.getMainLooper())
+    private val pages = ArrayList<Page>()
+    private var visible = false
+
+    override val activity get() = this
+    override val scope get() = lifecycleScope
+    override val settings get() = novaApp.settings
+    override lateinit var content: MirrorSource
+        private set
+
+    /** Home would otherwise leave for the launcher; only the shortcut service can see it. */
+    private val homeFilter: (KeyEvent) -> Boolean = { event ->
+        (event.keyCode == KeyEvent.KEYCODE_HOME && mappings.map(event) == Pad.HOME).also {
+            if (it && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) onPad(Pad.HOME)
+        }
+    }
+
+    private val repeat = object : Runnable {
+        override fun run() {
+            axes.held?.let { onPad(it); main.postDelayed(this, REPEAT_MS) }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        configureWindow()
+        mappings = PadMappings(this)
+        panel = Panel()
+        contentThread = HandlerThread("ShineView-Content").apply { start() }
+        content = MirrorSource(Handler(contentThread.looper)).apply { setBufferSize(1920, 1080) }
+        session = VRSession(
+            context = this,
+            settingsRepository = settings,
+            calibrationMode = false,
+            mirrorSource = content,
+            cursorSource = null,
+            dock = emptyList(),
+            displayProvider = ::currentDisplay,
+            onPreferredDisplayMode = { id ->
+                if (window.attributes.preferredDisplayModeId != id) {
+                    window.attributes = window.attributes.apply { preferredDisplayModeId = id }
+                }
+            },
+            panelSource = panel.source,
+            fixedAspect = 16f / 9f,
+        )
+
+        val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapUp(e: MotionEvent) = true.also { onPad(Pad.CONFIRM) }
+            override fun onLongPress(e: MotionEvent) = session.recenter()
+        })
+        setContentView(
+            FrameLayout(this).apply {
+                setBackgroundColor(Color.BLACK)
+                addView(session.glView)
+                // Lines the phone up with the middle of the headset.
+                addView(
+                    View(context).apply { setBackgroundColor(0x55FFFFFF) },
+                    FrameLayout.LayoutParams(3, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER),
+                )
+                setOnTouchListener { v, e -> gestures.onTouchEvent(e).also { if (it && e.action == MotionEvent.ACTION_UP) v.performClick() } }
+                isClickable = true
+            },
+        )
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            // The phone's own back gesture leaves VR from the home page.
+            override fun handleOnBackPressed() {
+                if (pages.size > 1) onPad(Pad.BACK) else finish()
+            }
+        })
+        lifecycleScope.launch {
+            snapshotFlow { session.state.errorMessage }.filterNotNull().collect {
+                Toast.makeText(this@TheaterActivity, it, Toast.LENGTH_LONG).show()
+                finish()
+            }
+        }
+        lifecycleScope.launch { settings.settings.collect { invalidate() } }
+
+        push(HomePage(this))
+        handleShare(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleShare(intent)
+    }
+
+    /** "Share" from NewPipe, a browser or the YouTube app plays the video here. */
+    private fun handleShare(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND) return
+        val url = intent.getStringExtra(Intent.EXTRA_TEXT)?.let(YouTube::findVideoUrl)
+        if (url == null) {
+            Toast.makeText(this, "That is not a YouTube video link", Toast.LENGTH_LONG).show()
+            return
+        }
+        while (pages.size > 1) pop()
+        push(PlayerPage(this, url, ""))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        visible = true
+        NovaAccessibilityService.keyFilter = homeFilter
+        session.resume()
+        hideSystemBars()
+        pages.lastOrNull()?.onShow()
+        invalidate()
+    }
+
+    override fun onPause() {
+        visible = false
+        if (NovaAccessibilityService.keyFilter === homeFilter) NovaAccessibilityService.keyFilter = null
+        main.removeCallbacks(repeat)
+        axes.reset()
+        pages.lastOrNull()?.onHide()
+        session.pause()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        pages.asReversed().forEach { it.onClose() }
+        pages.clear()
+        session.destroy()
+        panel.release()
+        content.release()
+        contentThread.quitSafely()
+        super.onDestroy()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    // Navigation ---------------------------------------------------------------
+
+    override fun push(page: Page) {
+        if (visible) pages.lastOrNull()?.onHide()
+        pages += page
+        if (visible) page.onShow()
+        invalidate()
+    }
+
+    override fun pop() {
+        if (pages.size < 2) return
+        val page = pages.removeAt(pages.lastIndex)
+        if (visible) page.onHide()
+        page.onClose()
+        if (visible) pages.last().onShow()
+        invalidate()
+    }
+
+    override fun refresh() {
+        (pages.lastOrNull() as? LaptopPage)?.let { if (visible) { it.onHide(); it.onShow() } }
+        invalidate()
+    }
+
+    override fun invalidate() {
+        val page = pages.lastOrNull() ?: return
+        if (page.showsPanel) panel.render(page::draw)
+        session.setLayers(content = page.showsContent, panel = page.showsPanel)
+    }
+
+    override fun startGame() {
+        startActivity(
+            Intent(this, MainActivity::class.java).setAction(MainActivity.ACTION_START_GAME)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        )
+        finish()
+    }
+
+    // Input --------------------------------------------------------------------
+
+    private fun onPad(pad: Pad) {
+        val page = pages.lastOrNull() ?: return
+        if (!page.onPad(pad)) {
+            when (pad) {
+                Pad.BACK -> pop()
+                Pad.RECENTER, Pad.HOME -> session.recenter()
+                Pad.L -> session.adjustScreenSize(-1)
+                Pad.R -> session.adjustScreenSize(1)
+                Pad.ZL -> session.adjustScreenDistance(-1)
+                Pad.ZR -> session.adjustScreenDistance(1)
+                else -> Unit
+            }
+        }
+        invalidate()
+    }
+
+    @android.annotation.SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // The phone's own back gesture goes through onBackPressedDispatcher instead.
+        val phoneBack = event.keyCode == KeyEvent.KEYCODE_BACK && event.device?.isVirtual != false
+        val pad = if (phoneBack) null else mappings.map(event)
+        if (pad == null) return KeyEvent.isGamepadButton(event.keyCode) || super.dispatchKeyEvent(event)
+        val repeats = pad.ordinal <= Pad.RIGHT.ordinal
+        if (event.action == KeyEvent.ACTION_DOWN && (event.repeatCount == 0 || repeats)) onPad(pad)
+        return true
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) || event.action != MotionEvent.ACTION_MOVE) {
+            return super.dispatchGenericMotionEvent(event)
+        }
+        val before = axes.held
+        axes.update(event).forEach(::onPad)
+        if (axes.held != before) {
+            main.removeCallbacks(repeat)
+            if (axes.held != null) main.postDelayed(repeat, REPEAT_DELAY_MS)
+        }
+        return true
+    }
+
+    // Window -------------------------------------------------------------------
+
+    private fun configureWindow() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val power = getSystemService(android.os.PowerManager::class.java)
+        if (power.isSustainedPerformanceModeSupported) window.setSustainedPerformanceMode(true)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun currentDisplay() =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay
+
+    private fun hideSystemBars() = WindowInsetsControllerCompat(window, window.decorView).run {
+        hide(WindowInsetsCompat.Type.systemBars())
+        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    }
+
+    companion object {
+        private const val REPEAT_DELAY_MS = 420L
+        private const val REPEAT_MS = 120L
+        fun intent(context: Context) = Intent(context, TheaterActivity::class.java)
+    }
+}

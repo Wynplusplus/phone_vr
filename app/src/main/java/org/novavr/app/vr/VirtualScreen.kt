@@ -63,6 +63,7 @@ internal class VirtualScreen {
         val uScreenSize = GLES30.glGetUniformLocation(id, "uScreenSize")
         val uContentSize = GLES30.glGetUniformLocation(id, "uContentSize")
         val uCornerRadius = GLES30.glGetUniformLocation(id, "uCornerRadius")
+        val uOverlay = GLES30.glGetUniformLocation(id, "uOverlay")
         val uTexture = GLES30.glGetUniformLocation(id, "uTexture")
     }
 
@@ -133,7 +134,20 @@ internal class VirtualScreen {
         Matrix.scaleM(model, 0, widthMeters + 2 * bezelMeters, heightMeters + 2 * bezelMeters, 1f)
     }
 
-    fun draw(viewProjection: FloatArray, content: ScreenTexture) {
+    /** Draws [content] on the same plane, blended over what is already there. */
+    fun drawOverlay(viewProjection: FloatArray, content: ScreenTexture) {
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        GLES30.glBlendFuncSeparate(
+            GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA, GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA,
+        )
+        draw(viewProjection, content, overlay = true)
+        GLES30.glBlendFuncSeparate(
+            GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA, GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA,
+        )
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+    }
+
+    fun draw(viewProjection: FloatArray, content: ScreenTexture, overlay: Boolean = false) {
         val program = (if (content.target == GLES11Ext.GL_TEXTURE_EXTERNAL_OES) programExternal else program2d)
             ?: return
         Matrix.multiplyMM(mvp, 0, viewProjection, 0, model, 0)
@@ -152,6 +166,7 @@ internal class VirtualScreen {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(content.target, if (content.isValid) content.id else 0)
         GLES30.glUniform1i(program.uTexture, 0)
+        GLES30.glUniform1f(program.uOverlay, if (overlay) 1f else 0f)
         GLES30.glBindVertexArray(vao)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
         GLES30.glBindVertexArray(0)
@@ -213,6 +228,7 @@ uniform vec2 uQuadSize;     // screen + bezel, metres
 uniform vec2 uScreenSize;   // screen area, metres
 uniform vec2 uContentSize;  // fitted content, metres
 uniform float uCornerRadius;
+uniform float uOverlay;     // 1: premultiplied layer without bezel
 out vec4 fragColor;
 
 float roundedBox(vec2 p, vec2 halfSize, float r) {
@@ -220,8 +236,8 @@ float roundedBox(vec2 p, vec2 halfSize, float r) {
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
-vec3 tap(vec2 uv) {
-    return texture(uTexture, (uTexMatrix * vec4(uv, 0.0, 1.0)).xy).rgb;
+vec4 tap(vec2 uv) {
+    return texture(uTexture, (uTexMatrix * vec4(uv, 0.0, 1.0)).xy);
 }
 
 void main() {
@@ -236,13 +252,17 @@ void main() {
     vec2 uv = p / uContentSize + 0.5;
     vec2 dx = dFdx(uv) * 0.25;
     vec2 dy = dFdy(uv) * 0.25;
-    vec3 tex = 0.25 * (tap(uv + dx + dy) + tap(uv - dx - dy) +
+    vec4 tex = 0.25 * (tap(uv + dx + dy) + tap(uv - dx - dy) +
                        tap(uv + dx - dy) + tap(uv - dx + dy));
 
     vec2 inContent = step(vec2(0.0), uv) * step(uv, vec2(1.0));
     vec2 inScreen = step(abs(p), uScreenSize * 0.5);
+    if (uOverlay > 0.5) {
+        fragColor = tex * inContent.x * inContent.y * inScreen.x * inScreen.y;
+        return;
+    }
     vec3 bezel = vec3(0.07, 0.08, 0.10);
-    vec3 screen = mix(vec3(0.0), tex, inContent.x * inContent.y);
+    vec3 screen = mix(vec3(0.0), tex.rgb, inContent.x * inContent.y);
     fragColor = vec4(mix(bezel, screen, inScreen.x * inScreen.y), alpha);
 }
 """

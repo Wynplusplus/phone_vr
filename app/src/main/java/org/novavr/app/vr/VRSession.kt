@@ -68,6 +68,8 @@ class VRSession(
     dock: List<NovaCommand>,
     private val displayProvider: () -> Display?,
     private val onPreferredDisplayMode: (modeId: Int) -> Unit,
+    panelSource: MirrorSource? = null,
+    fixedAspect: Float? = null,
 ) {
     val state = VRSessionState()
 
@@ -121,10 +123,16 @@ class VRSession(
                     mainHandler.post { state.errorMessage = message }
                 }
 
+                override fun onLookedAway() {
+                    mainHandler.post { recenter() }
+                }
+
                 override fun onPortraitSurface(portrait: Boolean) {
                     mainHandler.post { state.portraitSurface = portrait }
                 }
             },
+            panelSource = panelSource,
+            fixedAspect = fixedAspect,
         )
         glView = GLSurfaceView(context).apply {
             setEGLContextClientVersion(3)
@@ -186,6 +194,12 @@ class VRSession(
     // Controls -----------------------------------------------------------------
 
     fun recenter() = headTracker.recenter()
+
+    /** Selects the layers drawn on the virtual screen. */
+    fun setLayers(content: Boolean, panel: Boolean) {
+        renderer.showContent = content
+        renderer.showPanel = panel
+    }
 
     fun toggleDisplayMode() =
         settingsRepository.update { it.copy(displayMode = it.displayMode.toggled()) }

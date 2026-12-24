@@ -42,6 +42,7 @@ import org.novavr.app.R
 import org.novavr.app.input.accessibility.NovaAccessibilityService
 import org.novavr.app.novaApp
 import org.novavr.app.settings.DisplayMode
+import org.novavr.app.theater.TheaterActivity
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -246,6 +247,7 @@ class ScreenMirrorService : Service() {
             source = mirrorSource,
             onHideRequested = ::hideVr,
             onStopRequested = ::stopMirroring,
+            onMenuRequested = ::returnToMenu,
         ).also { overlay = it }
         virtualDisplay?.surface = mirrorSource.surface
         window.setContentVisible(contentVisible)
@@ -263,6 +265,15 @@ class ScreenMirrorService : Service() {
         virtualDisplay?.surface = null
         MirrorStatus.update { it.copy(vrVisible = false) }
         updateNotification(vrVisible = false)
+    }
+
+    /** Ends the game session and goes back to the in-headset menu. */
+    private fun returnToMenu() {
+        stopMirroring()
+        // Allowed from the background because of "Display over other apps".
+        startActivity(
+            Intent(this, TheaterActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
     }
 
     // Capture size -------------------------------------------------------------
@@ -351,7 +362,7 @@ class ScreenMirrorService : Service() {
             CHANNEL_ID,
             "Screen mirroring",
             NotificationManager.IMPORTANCE_LOW,
-        ).apply { description = "Shown while NovaVR mirrors the screen into VR" }
+        ).apply { description = "Shown while ShineView mirrors the screen into VR" }
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 

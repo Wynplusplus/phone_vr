@@ -1,3 +1,42 @@
+# ShineView
+
+Games, YouTube and your laptop on a big virtual screen, for Cardboard-style
+headsets such as the VR Shinecon. Driven by a Switch Pro or Xbox controller.
+A fork of [NovaVR](https://github.com/dhilipmpms/NovaVR) (GPL-3.0), using
+[NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) and Media3.
+Needs Android 14+ for games; no Google Play Services.
+
+| In the menu, YouTube and laptop | |
+|---|---|
+| A / B | Select / back (the printed letters) |
+| Y or Home | Recentre |
+| L / R, ZL / ZR | Screen size, distance |
+| X | Search |
+
+| In a game (needs "Controller shortcuts") | |
+|---|---|
+| Home, or both sticks pressed | Recentre |
+| Home + L / R, Home + ZL / ZR | Screen size, distance |
+| Home + plus (Xbox: Menu) | Back to the ShineView menu |
+
+Looking away for about 3 seconds also recentres.
+
+## Laptop
+
+Run `laptop/shineview-laptop` (Linux, PipeWire, GStreamer), then open Laptop in
+VR and enter the code it prints. The connection is encrypted; the phone pins the
+laptop's certificate when pairing, so pair on a network you trust.
+
+## Build
+
+`./gradlew assembleRelease` with JDK 21, Android platform 37 and NDK 29. Signing
+uses `keystore.properties`; keep that file and `shineview.jks`, since updates
+must be signed with the same key.
+
+---
+
+# Original NovaVR documentation
+
 # NovaVR
 
 **Your Smartphone. Your Virtual Workspace.**

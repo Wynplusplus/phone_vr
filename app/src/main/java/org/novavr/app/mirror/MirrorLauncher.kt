@@ -124,8 +124,8 @@ fun MirrorLauncherDialogs(launcher: MirrorLauncher) {
             text = {
                 Text(
                     "Android only keeps an app running and drawing while it is on screen. To show a " +
-                        "shared app in VR without pausing it, NovaVR draws the VR view on top of it.\n\n" +
-                        "Enable “Allow display over other apps” for NovaVR, then come back and start " +
+                        "shared app in VR without pausing it, ShineView draws the VR view on top of it.\n\n" +
+                        "Enable “Allow display over other apps” for ShineView, then come back and start " +
                         "mirroring again.",
                 )
             },

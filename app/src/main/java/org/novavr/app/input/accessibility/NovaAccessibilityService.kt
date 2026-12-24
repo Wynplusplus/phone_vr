@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
 import android.provider.Settings
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -52,6 +53,9 @@ class NovaAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
+    /** Controller shortcuts while a game is shown in VR; otherwise every key passes through. */
+    override fun onKeyEvent(event: KeyEvent): Boolean = keyFilter?.invoke(event) ?: false
+
     /** Application windows of other apps, largest first. */
     private fun foreignAppWindows(): List<AccessibilityWindowInfo> =
         windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
@@ -75,6 +79,9 @@ class NovaAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        /** Set only while ShineView is showing VR. Main thread. */
+        var keyFilter: ((KeyEvent) -> Boolean)? = null
+
         private val _instance = MutableStateFlow<NovaAccessibilityService?>(null)
 
         /** The connected service, or null when disabled / not yet bound. */

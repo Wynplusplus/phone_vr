@@ -46,6 +46,10 @@ internal class VRRenderer(
     private val cursorSource: (() -> CursorSnapshot)?,
     dock: List<NovaCommand>,
     private val listener: Listener,
+    /** Menu / playback controls drawn over the content (premultiplied alpha). */
+    private val panelSource: MirrorSource? = null,
+    /** Screen shape independent of the display mode (theater uses 16:9). */
+    private val fixedAspect: Float? = null,
 ) : GLSurfaceView.Renderer {
 
     interface Listener {
@@ -66,7 +70,20 @@ internal class VRRenderer(
          * large screens Android may ignore the activity's orientation lock.
          */
         fun onPortraitSurface(portrait: Boolean)
+
+        /** Called on the GL thread after the user looked away for a while. */
+        fun onLookedAway() = Unit
     }
+
+    /** Whether [mirrorSource] / [panelSource] are drawn. Any thread. */
+    @Volatile
+    var showContent = true
+
+    @Volatile
+    var showPanel = true
+    private val panelTexture = ScreenTexture(target = GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
+    private var panelTextureName = 0
+    private var lookedAwaySinceNs = 0L
 
     // Recreated whenever a new EGL context appears (see onSurfaceCreated).
     private var stereo = StereoRenderer()
@@ -110,6 +127,9 @@ internal class VRRenderer(
         if (settings.showEnvironment) environment.draw(viewProjection)
         val content = if (mirrorSource != null) mirrorTexture else testPattern
         virtualScreen.draw(viewProjection, content)
+        if (panelSource != null && showPanel && panelTexture.isValid) {
+            virtualScreen.drawOverlay(viewProjection, panelTexture)
+        }
         cursorSnapshot?.let { cursor ->
             VirtualScreen.fitContent(virtualScreen.widthMeters, virtualScreen.heightMeters, content.aspect, fitted)
             cursorRenderer.draw(
@@ -153,6 +173,10 @@ internal class VRRenderer(
                 mirrorSource.attach(mirrorTextureName)
                 blankProbe.init()
             }
+            if (panelSource != null) {
+                panelTextureName = GlUtil.createExternalTexture()
+                panelSource.attach(panelTextureName)
+            }
             glInitialized = true
             contentMode = null
         } catch (e: RuntimeException) {
@@ -180,16 +204,37 @@ internal class VRRenderer(
 
         // One cursor snapshot per frame: both eyes draw identical cursor state.
         frameNanos = SystemClock.elapsedRealtimeNanos()
+        if (panelSource != null) {
+            panelTexture.id = if (panelSource.latchLatest(panelTexture.texMatrix)) panelTextureName else 0
+            panelTexture.aspect = panelSource.aspect
+        }
         cursorSnapshot = cursorSource?.invoke()
         headTracker.getHeadView(predictionNanos, headView)
+        if (settings.autoRecenter && !calibrationMode) detectLookingAway()
         stereo.render(eyeDrawer)
         trackFrameRate()
+    }
+
+    private fun detectLookingAway() {
+        val yaw = Math.toDegrees(kotlin.math.atan2(-headView[8], headView[10]).toDouble())
+        if (kotlin.math.abs(yaw) < LOOK_AWAY_DEGREES) {
+            lookedAwaySinceNs = 0L
+        } else if (lookedAwaySinceNs == 0L) {
+            lookedAwaySinceNs = frameNanos
+        } else if (frameNanos - lookedAwaySinceNs > LOOK_AWAY_NS) {
+            lookedAwaySinceNs = 0L
+            listener.onLookedAway()
+        }
     }
 
     /** Releases all GL resources. Must be queued on the GL thread before pausing. */
     fun releaseGl() {
         if (!glInitialized) return
         mirrorSource?.detach()
+        panelSource?.detach()
+        GlUtil.deleteTexture(panelTextureName)
+        panelTextureName = 0
+        panelTexture.id = 0
         blankProbe.release()
         cursorRenderer.release()
         GlUtil.deleteTexture(mirrorTextureName)
@@ -216,6 +261,9 @@ internal class VRRenderer(
         // The stream is still bound to the dead context; unbinding may fail,
         // in which case attaching to the new context will report the error.
         runCatching { mirrorSource?.detach() }
+        runCatching { panelSource?.detach() }
+        panelTextureName = 0
+        panelTexture.id = 0
         mirrorTextureName = 0
         mirrorTexture.id = 0
         testPattern.id = 0
@@ -234,7 +282,9 @@ internal class VRRenderer(
         val previous = settings
         settings = next
         if (next.lensSeparationMm != previous.lensSeparationMm ||
-            next.renderScale != previous.renderScale
+            next.renderScale != previous.renderScale ||
+            next.lensDistanceMm != previous.lensDistanceMm ||
+            next.distortionScale != previous.distortionScale
         ) {
             configureStereo()
         }
@@ -243,9 +293,11 @@ internal class VRRenderer(
 
     private fun configureStereo() {
         if (surfaceWidth == 0 || surfaceHeight == 0 || portraitSurface) return
-        val params = DeviceParams.withInterLensDistance(
+        val params = DeviceParams.forClampHeadset(
             CardboardNative.headsetProfileParams(),
             settings.lensSeparationMm,
+            settings.lensDistanceMm,
+            settings.distortionScale,
         )
         if (!stereo.configure(surfaceWidth, surfaceHeight, params, settings.renderScale)) {
             listener.onRendererError("Unable to initialise the Cardboard lens model")
@@ -254,7 +306,8 @@ internal class VRRenderer(
     }
 
     private fun latchMirrorFrame(source: MirrorSource) {
-        if (source.latchLatest(mirrorTexture.texMatrix)) {
+        // Always latch (keeps the producer flowing), but only show when wanted.
+        if (source.latchLatest(mirrorTexture.texMatrix) && showContent) {
             mirrorTexture.id = mirrorTextureName
             mirrorTexture.aspect = source.aspect
         } else {
@@ -282,7 +335,7 @@ internal class VRRenderer(
     private fun updateGeometry() {
         virtualScreen.setGeometry(
             diagonalInches = settings.screenDiagonalInches,
-            aspect = aspectFor(settings.displayMode),
+            aspect = fixedAspect ?: aspectFor(settings.displayMode),
             distance = settings.screenDistanceMeters,
         )
     }
@@ -324,5 +377,7 @@ internal class VRRenderer(
         const val TAG = "NovaVR-Renderer"
         const val DEFAULT_PREDICTION_NS = 50_000_000L
         const val MIN_PREDICTION_NS = 25_000_000L
+        const val LOOK_AWAY_DEGREES = 35.0
+        const val LOOK_AWAY_NS = 2_500_000_000L
     }
 }

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">NovaVR</string>
-    <string name="tagline">Your Smartphone. Your Virtual Workspace.</string>
-    <string name="accessibility_label">NovaVR mouse &amp; keyboard</string>
-    <string name="accessibility_description">Lets NovaVR send your Bluetooth/USB mouse clicks, scrolling and keyboard typing to the app you are mirroring in VR. Used only while VR screen mirroring is active. NovaVR does not record, store or transmit what is on screen or what you type.</string>
+    <string name="app_name">ShineView</string>
+    <string name="tagline">Games, YouTube and your laptop on a big virtual screen</string>
+    <string name="accessibility_label">ShineView controller shortcuts</string>
+    <string name="accessibility_description">While a game is shown in VR, lets you recentre, resize or leave the virtual screen with the Home button (or by pressing both sticks). It can also pass mouse and keyboard input to the shared app if you turn controller mode off. Button presses are not recorded, stored or sent anywhere.</string>
 </resources>

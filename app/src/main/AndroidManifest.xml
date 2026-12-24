@@ -28,6 +28,9 @@
     <!-- Ongoing notification with Stop / Show VR actions (Android 13+). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- YouTube, and the laptop's screen over the local network. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Input (0.3): detect whether the optional Shizuku app is installed. -->
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
@@ -63,6 +66,21 @@
             android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.NovaVR.Immersive" />
+
+        <!-- In-headset menu, YouTube and laptop screen. Exported for "Share". -->
+        <activity
+            android:name=".theater.TheaterActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Theme.NovaVR.Immersive">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
 
         <service
             android:name=".mirror.ScreenMirrorService"

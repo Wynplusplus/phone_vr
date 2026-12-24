@@ -93,7 +93,7 @@ fun InputSettingsSection(settings: VRSettings, onUpdate: ((VRSettings) -> VRSett
                 InputMode.ACCESSIBILITY -> "Clicks, drags and scrolling become touch gestures; typing edits the " +
                     "focused text field."
                 InputMode.SHIZUKU -> "Real mouse events (hover, right click, wheel). Typing still needs Accessibility."
-                InputMode.VR_ONLY -> "Cursor and NovaVR shortcuts only. Nothing is sent to other apps."
+                InputMode.VR_ONLY -> "Cursor and ShineView shortcuts only. Nothing is sent to other apps."
             },
             style = MaterialTheme.typography.bodySmall,
             color = NovaColors.TextSecondary,
@@ -107,7 +107,7 @@ fun InputSettingsSection(settings: VRSettings, onUpdate: ((VRSettings) -> VRSett
         )
         if (!a11yEnabled) {
             Text(
-                "Required to click and type in the mirrored app. Settings → Accessibility → NovaVR mouse & " +
+                "Required to click and type in the mirrored app. Settings → Accessibility → ShineView mouse & " +
                     "keyboard. If the switch is greyed out: App info → ⋮ → Allow restricted settings.",
                 style = MaterialTheme.typography.bodySmall,
                 color = NovaColors.TextSecondary,
@@ -143,7 +143,7 @@ fun InputSettingsSection(settings: VRSettings, onUpdate: ((VRSettings) -> VRSett
                     HintText("Permission was denied. You can allow it again, or keep using Accessibility.")
                 }
                 OutlinedButton(onClick = ShizukuManager::requestPermission, shape = MaterialTheme.shapes.large) {
-                    Text("Allow NovaVR in Shizuku")
+                    Text("Allow ShineView in Shizuku")
                 }
             }
             is ShizukuStatus.Error -> HintText(s.message)

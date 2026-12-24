@@ -155,7 +155,7 @@ fun VROverlay(
                 "The shared app is hidden.\nOpen it again, or tap ✕ and use the notification."
             mirror != null && !state.hasCapturedFrame -> "Waiting for the shared screen…"
             mirror != null && state.captureBlank ->
-                "The shared screen is black.\nIf you chose “Entire screen”, NovaVR hides itself from the " +
+                "The shared screen is black.\nIf you chose “Entire screen”, ShineView hides itself from the " +
                     "capture to avoid an endless mirror. Tap ■ and start again with “A single app”."
             else -> null
         }

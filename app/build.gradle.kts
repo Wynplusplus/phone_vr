@@ -6,8 +6,10 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Release signing is optional: without keystore.properties only debug builds are signed.
+val keystoreFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
-    load(rootProject.file("keystore.properties").inputStream())
+    if (keystoreFile.exists()) keystoreFile.inputStream().use { load(it) }
 }
 
 android {
@@ -15,27 +17,24 @@ android {
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
-        applicationId = "org.novavr.app"
+        applicationId = "org.shineview.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 1
+        versionName = "1.0.0"
 
         // One APK containing all supported architectures.
         ndk {
             abiFilters += listOf(
                 "arm64-v8a",
-                "armeabi-v7a",
                 "x86_64"
             )
         }
     }
 
     signingConfigs {
-        create("release") {
-            storeFile = rootProject.file(
-		keystoreProperties.getProperty("storeFile")
-	    )
+        if (keystoreFile.exists()) create("release") {
+            storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
             storePassword = keystoreProperties.getProperty("storePassword")
             keyAlias = keystoreProperties.getProperty("keyAlias")
             keyPassword = keystoreProperties.getProperty("keyPassword")
@@ -44,7 +43,7 @@ android {
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.findByName("release")
 
             isMinifyEnabled = true
             isShrinkResources = true
@@ -59,6 +58,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true // NewPipe Extractor below Android 13
     }
 
     buildFeatures {
@@ -106,6 +106,13 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     debugImplementation(libs.androidx.compose.ui.tooling)
+
+    // YouTube: NewPipe's extractor + Media3 playback.
+    implementation(libs.newpipe.extractor)
+    implementation(libs.okhttp)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.exoplayer.hls)
+    coreLibraryDesugaring(libs.desugar)
 
     testImplementation(libs.junit)
 }

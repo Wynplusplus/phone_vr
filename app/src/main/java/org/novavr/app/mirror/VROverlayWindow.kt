@@ -34,6 +34,9 @@ import org.novavr.app.BuildConfig
 import org.novavr.app.input.NovaCommand
 import org.novavr.app.input.VRInputController
 import org.novavr.app.input.accessibility.NovaAccessibilityService
+import org.novavr.app.pad.ChordAction
+import org.novavr.app.pad.ChordDetector
+import org.novavr.app.pad.PadMappings
 import org.novavr.app.settings.VRSettingsRepository
 import org.novavr.app.ui.MirrorOverlayInfo
 import org.novavr.app.ui.VRControls
@@ -74,7 +77,11 @@ internal class VROverlayWindow(
     private val source: MirrorSource,
     private val onHideRequested: () -> Unit,
     private val onStopRequested: () -> Unit,
+    private val onMenuRequested: () -> Unit,
 ) {
+    /** Fixed while the window is shown; see [VRSettings.gamepadMode]. */
+    private var gamepadMode = true
+
     private val display: Display = serviceContext.getSystemService(android.hardware.display.DisplayManager::class.java)
         .getDisplay(Display.DEFAULT_DISPLAY)
     private val overlayContext: Context by lazy {
@@ -112,6 +119,7 @@ internal class VROverlayWindow(
 
     fun show() {
         if (root != null) return
+        gamepadMode = settingsRepository.current.gamepadMode
         val a11y = NovaAccessibilityService.instance.value
         if (a11y != null) {
             context = a11y
@@ -146,7 +154,8 @@ internal class VROverlayWindow(
         val controls = VRControls(
             onExit = onHideRequested,
             exitDescription = "Hide VR (mirroring continues)",
-            onToggleMode = vrSession::toggleDisplayMode,
+            // Knocks against the headset must not rotate a game.
+            onToggleMode = { if (!gamepadMode) vrSession.toggleDisplayMode() },
             onRecenter = vrSession::recenter,
             onAdjustSize = vrSession::adjustScreenSize,
             onAdjustDistance = vrSession::adjustScreenDistance,
@@ -187,7 +196,24 @@ internal class VROverlayWindow(
         session = vrSession
         layoutParams = params
         input = inputController
-        inputController.start()
+        if (gamepadMode) {
+            val chords = ChordDetector { action ->
+                when (action) {
+                    ChordAction.RECENTER -> vrSession.recenter()
+                    ChordAction.SMALLER -> vrSession.adjustScreenSize(-1)
+                    ChordAction.BIGGER -> vrSession.adjustScreenSize(1)
+                    ChordAction.CLOSER -> vrSession.adjustScreenDistance(-1)
+                    ChordAction.FARTHER -> vrSession.adjustScreenDistance(1)
+                    ChordAction.MENU -> onMenuRequested()
+                }
+            }
+            val mappings = PadMappings(context)
+            NovaAccessibilityService.keyFilter = { event ->
+                chords.onKey(event.keyCode, mappings.map(event), event.action == KeyEvent.ACTION_DOWN)
+            }
+        } else {
+            inputController.start()
+        }
     }
 
     private fun onCommand(command: NovaCommand, vrSession: VRSession) {
@@ -227,6 +253,7 @@ internal class VROverlayWindow(
     /** Removes the window. GL resources are released before the view goes away. */
     fun dismiss() {
         val view = root ?: return
+        NovaAccessibilityService.keyFilter = null
         input?.destroy()
         input = null
         session?.destroy() // blocks until the GL thread has released its objects
@@ -252,6 +279,8 @@ internal class VROverlayWindow(
         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+            // Keys and sticks follow window focus: leave it with the game.
+            (if (gamepadMode) WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE else 0) or
             if (secure) WindowManager.LayoutParams.FLAG_SECURE else 0,
         PixelFormat.OPAQUE,
     ).apply {

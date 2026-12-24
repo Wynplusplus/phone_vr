@@ -35,6 +35,27 @@ object DeviceParams {
     }.getOrNull()
 
     /**
+     * Adapts [params] to a clamp-style plastic headset: the phone is held
+     * centred on the lenses (Cardboard rests it on a tray), and lens distance
+     * and distortion strength can be tuned by eye.
+     */
+    fun forClampHeadset(
+        params: ByteArray,
+        interLensDistanceMm: Float?,
+        screenToLensDistanceMm: Float?,
+        distortionScale: Float,
+    ): ByteArray = runCatching {
+        val base = CardboardDevice.DeviceParams.parseFrom(params)
+        val b = base.toBuilder()
+            .setVerticalAlignment(CardboardDevice.DeviceParams.VerticalAlignmentType.CENTER)
+        if (interLensDistanceMm != null) b.setInterLensDistance(interLensDistanceMm / 1000f)
+        if (screenToLensDistanceMm != null) b.setScreenToLensDistance(screenToLensDistanceMm / 1000f)
+        b.clearDistortionCoefficients()
+        base.distortionCoefficientsList.forEach { b.addDistortionCoefficients(it * distortionScale) }
+        b.build().toByteArray()
+    }.getOrDefault(params)
+
+    /**
      * Returns [params] with the lens separation replaced. Returns the input
      * unchanged when [interLensDistanceMm] is null or parsing fails.
      */

@@ -1,0 +1,402 @@
+#!/usr/bin/python3
+# ShineView Laptop: sends this computer's screen and sound to the ShineView app.
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Usage: shineview-laptop [--no-audio] [--fps 60] [--bitrate 20000] [--height 1080]
+
+The desktop's own dialog decides which screen is shared. The phone must be on
+the same network and needs the pairing code the first time. Stop with Ctrl+C.
+"""
+import argparse, hashlib, hmac, json, os, queue, secrets, socket, ssl, struct
+import subprocess, sys, threading, time
+
+import gi
+gi.require_version("Gst", "1.0")
+gi.require_version("GstApp", "1.0")
+gi.require_version("GstVideo", "1.0")
+from gi.repository import Gio, GLib, Gst, GstApp, GstVideo  # noqa: E402
+
+DISCOVERY_PORT = 47855
+CONFIG = os.path.join(GLib.get_user_config_dir(), "shineview")
+CERT, KEY, STATE = (os.path.join(CONFIG, n) for n in ("cert.pem", "key.pem", "state.json"))
+KEY_FRAME, DELTA_FRAME, AUDIO = 1, 2, 3
+RAW = "video/x-raw,format={NV12,I420}"
+
+
+class State:
+    """Identity, hashed phone tokens and the desktop's 'remember my choice' token."""
+
+    def __init__(self):
+        os.makedirs(CONFIG, mode=0o700, exist_ok=True)
+        self.lock = threading.Lock()
+        try:
+            with open(STATE) as f:
+                self.data = json.load(f)
+        except (OSError, ValueError):
+            self.data = {}
+        self.data.setdefault("id", secrets.token_hex(8))
+        self.data.setdefault("phones", {})
+        self.save()
+        if not (os.path.exists(CERT) and os.path.exists(KEY)):
+            old = os.umask(0o077)
+            try:
+                subprocess.run(
+                    ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                     "-nodes", "-days", "7300", "-subj", "/CN=ShineView", "-keyout", KEY, "-out", CERT],
+                    check=True, capture_output=True)
+            finally:
+                os.umask(old)
+
+    def save(self):
+        temp = STATE + ".tmp"
+        with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            json.dump(self.data, f)
+        os.replace(temp, STATE)
+
+    def new_phone(self, name):
+        token = secrets.token_urlsafe(32)
+        with self.lock:
+            self.data["phones"][hashlib.sha256(token.encode()).hexdigest()] = name
+            self.save()
+        return token
+
+    def knows(self, token):
+        digest = hashlib.sha256(str(token).encode()).hexdigest()
+        return any(hmac.compare_digest(digest, known) for known in self.data["phones"])
+
+
+class Pairing:
+    """A six digit code that changes after a few wrong guesses."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.renew()
+
+    def renew(self):
+        self.code = f"{secrets.randbelow(10**6):06d}"
+        self.attempts = 0
+        print(f"\n    Pairing code:  {self.code[:3]} {self.code[3:]}\n", flush=True)
+
+    def check(self, guess):
+        with self.lock:
+            if hmac.compare_digest(self.code.encode(), str(guess).encode()):
+                self.renew()
+                return True
+            self.attempts += 1
+            if self.attempts >= 5:
+                print("Too many wrong codes; using a new one.")
+                self.renew()
+            return False
+
+
+class Portal:
+    """Screen selection through the desktop portal (works on Wayland)."""
+
+    def __init__(self, state):
+        self.state = state
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        self.lock = threading.Lock()
+        self.session = None
+        self.node = None
+
+    def _call(self, method, signature, *args, options):
+        handle = "shineview_" + secrets.token_hex(6)
+        sender = self.bus.get_unique_name()[1:].replace(".", "_")
+        path = f"/org/freedesktop/portal/desktop/request/{sender}/{handle}"
+        answer = queue.Queue()
+        sub = self.bus.signal_subscribe(
+            "org.freedesktop.portal.Desktop", "org.freedesktop.portal.Request", "Response", path, None,
+            Gio.DBusSignalFlags.NONE, lambda *a: answer.put(a[5].unpack()))
+        options = dict(options, handle_token=GLib.Variant("s", handle))
+        try:
+            self.bus.call_sync(
+                "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                "org.freedesktop.portal.ScreenCast", method, GLib.Variant(signature, (*args, options)),
+                None, Gio.DBusCallFlags.NONE, -1, None)
+            code, results = answer.get(timeout=80)
+        except queue.Empty:
+            raise RuntimeError("Nobody answered the screen sharing question on the laptop.") from None
+        finally:
+            self.bus.signal_unsubscribe(sub)
+        if code != 0:
+            raise RuntimeError("Screen sharing was declined on the laptop.")
+        return results
+
+    def _open(self):
+        session = self._call("CreateSession", "(a{sv})", options={
+            "session_handle_token": GLib.Variant("s", "shineview_" + secrets.token_hex(6))})["session_handle"]
+        options = {"types": GLib.Variant("u", 1), "cursor_mode": GLib.Variant("u", 2),
+                   "persist_mode": GLib.Variant("u", 2)}
+        if self.state.data.get("screen"):
+            options["restore_token"] = GLib.Variant("s", self.state.data["screen"])
+        self._call("SelectSources", "(oa{sv})", session, options=options)
+        started = self._call("Start", "(osa{sv})", session, "", options={})
+        if started.get("restore_token"):
+            self.state.data["screen"] = started["restore_token"]
+            self.state.save()
+        self.session, self.node = session, started["streams"][0][0]
+        self.bus.signal_subscribe(
+            "org.freedesktop.portal.Desktop", "org.freedesktop.portal.Session", "Closed", session, None,
+            Gio.DBusSignalFlags.NONE, lambda *a: setattr(self, "session", None))
+
+    def source(self):
+        """Returns (pipeline text, file descriptor to close afterwards)."""
+        with self.lock:
+            if self.session is None:
+                self._open()
+            _, fds = self.bus.call_with_unix_fd_list_sync(
+                "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                "org.freedesktop.portal.ScreenCast", "OpenPipeWireRemote",
+                GLib.Variant("(oa{sv})", (self.session, {})), None, Gio.DBusCallFlags.NONE, -1, None, None)
+            fd = fds.get(0)
+        # keepalive: a still desktop sends no frames, but the phone needs a picture.
+        return f"pipewiresrc fd={fd} path={self.node} do-timestamp=true keepalive-time=200", fd
+
+    def close(self):
+        if self.session:
+            self.bus.call_sync("org.freedesktop.portal.Desktop", self.session, "org.freedesktop.portal.Session",
+                               "Close", None, None, Gio.DBusCallFlags.NONE, 1000, None)
+
+
+def encoder(bitrate, fps):
+    gop = fps * 2
+    choices = [
+        ("nvh264enc", f"nvh264enc preset=p2 tune=ultra-low-latency zerolatency=true rc-mode=cbr bitrate={bitrate} gop-size={gop}"),
+        ("x264enc", f"x264enc tune=zerolatency speed-preset=superfast bitrate={bitrate} key-int-max={gop}"),
+        ("openh264enc", f"openh264enc usage-type=screen complexity=low rate-control=bitrate bitrate={bitrate * 1000} gop-size={gop}"),
+    ]
+    for name, text in choices:
+        if not Gst.ElementFactory.find(name):
+            continue
+        # Being installed is not enough: a GPU encoder can still fail to start.
+        try:
+            test = Gst.parse_launch(
+                f"videotestsrc num-buffers=2 ! videoconvert ! {RAW},width=640,height=360 ! {text} ! fakesink")
+        except GLib.Error:
+            continue
+        test.set_state(Gst.State.PLAYING)
+        message = test.get_bus().timed_pop_filtered(5 * Gst.SECOND, Gst.MessageType.EOS | Gst.MessageType.ERROR)
+        test.set_state(Gst.State.NULL)
+        if message and message.type == Gst.MessageType.EOS:
+            return name, text
+    sys.exit("No working H.264 encoder found. On Fedora: sudo dnf install gstreamer1-plugin-openh264")
+
+
+class Client:
+    def __init__(self, server, sock):
+        self.server, self.sock = server, sock
+        self.packets = queue.Queue(maxsize=90)
+        self.wait_for_key = False
+        self.failed = None
+
+    def push(self, kind, data):
+        if kind != AUDIO:
+            if self.wait_for_key and kind != KEY_FRAME:
+                return
+            self.wait_for_key = False
+        try:
+            self.packets.put_nowait(struct.pack(">BI", kind, len(data)) + data)
+        except queue.Full:
+            # Wi-Fi is too slow right now: skip ahead instead of lagging behind.
+            while not self.packets.empty():
+                try:
+                    self.packets.get_nowait()
+                except queue.Empty:
+                    break
+            self.wait_for_key = True
+            self.server.request_key_frame(self)
+
+    def on_video(self, sink):
+        buffer = sink.emit("pull-sample").get_buffer()
+        delta = buffer.has_flags(Gst.BufferFlags.DELTA_UNIT)
+        self.push(DELTA_FRAME if delta else KEY_FRAME, buffer.extract_dup(0, buffer.get_size()))
+        return Gst.FlowReturn.OK
+
+    def on_audio(self, sink):
+        buffer = sink.emit("pull-sample").get_buffer()
+        self.push(AUDIO, buffer.extract_dup(0, buffer.get_size()))
+        return Gst.FlowReturn.OK
+
+    def run(self, width, height, source):
+        o = self.server.options
+        text = (f"{source} ! queue leaky=downstream max-size-buffers=2 ! videoconvert ! videoscale add-borders=true "
+                f"! videorate drop-only=true max-rate={o.fps} "
+                f"! {RAW},width={width},height={height},pixel-aspect-ratio=1/1 "
+                f"! {self.server.encoder} name=enc ! h264parse config-interval=-1 "
+                "! video/x-h264,stream-format=byte-stream,alignment=au "
+                "! appsink name=video emit-signals=true sync=false max-buffers=4")
+        if not o.no_audio:
+            audio = "audiotestsrc is-live=true volume=0.1" if o.test else "pulsesrc device=@DEFAULT_MONITOR@ buffer-time=40000 latency-time=10000"
+            text += (f" {audio} ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=2 "
+                     "! appsink name=audio emit-signals=true sync=false max-buffers=8")
+        self.pipeline = Gst.parse_launch(text)
+        self.pipeline.get_by_name("video").connect("new-sample", self.on_video)
+        if not o.no_audio:
+            self.pipeline.get_by_name("audio").connect("new-sample", self.on_audio)
+        bus = self.pipeline.get_bus()
+        self.pipeline.set_state(Gst.State.PLAYING)
+        sent, last = 0, time.monotonic()
+        try:
+            while True:
+                message = bus.pop_filtered(Gst.MessageType.ERROR | Gst.MessageType.EOS)
+                if message:
+                    detail = message.parse_error() if message.type == Gst.MessageType.ERROR else "screen sharing ended"
+                    raise RuntimeError(f"Streaming stopped: {detail}")
+                try:
+                    data = self.packets.get(timeout=0.5)
+                except queue.Empty:
+                    if time.monotonic() - last > 9:
+                        raise RuntimeError("The screen delivers no picture") from None
+                    continue
+                last = time.monotonic()
+                self.sock.sendall(data)
+                sent += len(data)
+        finally:
+            self.pipeline.set_state(Gst.State.NULL)
+            print(f"Phone disconnected ({sent / 1e6:.0f} MB sent).", flush=True)
+
+
+class Server:
+    def __init__(self, options):
+        self.options = options
+        self.state = State()
+        name, self.encoder = encoder(options.bitrate, options.fps)
+        print(f"Video encoder: {name}")
+        self.portal = None if options.test else Portal(self.state)
+        self.pairing = Pairing()
+        self.busy = threading.Lock()
+        self.current = None
+
+    def request_key_frame(self, client):
+        client.pipeline.get_by_name("enc").send_event(
+            GstVideo.video_event_new_upstream_force_key_unit(Gst.CLOCK_TIME_NONE, True, 0))
+
+    @staticmethod
+    def address():
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            try:
+                s.connect(("192.0.2.1", 9))  # picks the outgoing interface; sends nothing
+                return s.getsockname()[0]
+            except OSError:
+                return "(not connected to a network)"
+
+    def discovery(self, port):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("", DISCOVERY_PORT))
+        reply = json.dumps({"id": self.state.data["id"], "name": socket.gethostname(), "port": port}).encode()
+        while True:
+            data, address = s.recvfrom(64)
+            if data == b"SHINEVIEW?":
+                try:
+                    s.sendto(reply, address)
+                except OSError:
+                    pass
+
+    def handle(self, raw, address, context):
+        def refuse(message, needs_code=False):
+            answer = {"ok": False, "error": message, "needsCode": needs_code}
+            if token:
+                answer["token"] = token  # pairing worked even though streaming did not
+            sock.sendall((json.dumps(answer) + "\n").encode())
+
+        fd = token = None
+        try:
+            raw.settimeout(10)
+            raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            # A small send buffer keeps delay low; drops happen in our own queue.
+            raw.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 256 * 1024)
+            sock = context.wrap_socket(raw, server_side=True)
+            line = b""
+            while not line.endswith(b"\n"):
+                byte = sock.recv(1)
+                if not byte or len(line) > 2048:
+                    return
+                line += byte
+            hello = json.loads(line)
+            if not isinstance(hello, dict):
+                return
+            phone = str(hello.get("name", "phone"))[:40]
+            phone = "".join(c for c in phone if c.isprintable())
+            if "code" in hello:
+                if not self.pairing.check(hello["code"]):
+                    return refuse("Wrong code. Check the code on the laptop.", True)
+                token = self.state.new_phone(phone)
+            elif not self.state.knows(hello.get("token", "")):
+                return refuse("This phone needs to be paired again.", True)
+            # The newest paired phone wins: after a Wi-Fi drop the old connection
+            # would otherwise block the same phone until it times out.
+            previous = self.current
+            if previous is not None:
+                try:
+                    previous.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            if not self.busy.acquire(timeout=8):
+                return refuse("The laptop is still busy with another phone. Try again.")
+            self.current = mine = sock
+            try:
+                print(f"{phone} connected from {address[0]}.", flush=True)
+                try:
+                    source, fd = ("videotestsrc is-live=true pattern=ball ! video/x-raw,width=1920,height=1080,framerate=60/1", None) \
+                        if self.options.test else self.portal.source()
+                except (RuntimeError, GLib.Error) as e:
+                    return refuse(str(e))
+                height = self.options.height
+                width = height * 16 // 9 // 2 * 2
+                answer = {"ok": True, "width": width, "height": height}
+                if token:
+                    answer["token"] = token
+                sock.sendall((json.dumps(answer) + "\n").encode())
+                Client(self, sock).run(width, height, source)
+            finally:
+                if self.current is mine:
+                    self.current = None
+                self.busy.release()
+        except (OSError, ValueError, RuntimeError, GLib.Error) as e:
+            if not isinstance(e, (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError, ssl.SSLZeroReturnError)):
+                print(f"{address[0]}: {e}", flush=True)
+        finally:
+            raw.close()
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+    def serve(self):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(CERT, KEY)
+        listener = socket.create_server(("", self.options.port))
+        port = listener.getsockname()[1]
+        threading.Thread(target=self.discovery, args=(port,), daemon=True).start()
+        print("Ready. In ShineView on the phone, open “Laptop”.")
+        print(f"If the phone does not find this laptop, type this address: {self.address()}", flush=True)
+        while True:
+            raw, address = listener.accept()
+            threading.Thread(target=self.handle, args=(raw, address, context), daemon=True).start()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--fps", type=int, default=60)
+    parser.add_argument("--bitrate", type=int, default=20000, help="kbit/s")
+    parser.add_argument("--height", type=int, choices=(720, 1080), default=1080)
+    parser.add_argument("--port", type=int, default=47856)
+    parser.add_argument("--no-audio", action="store_true")
+    parser.add_argument("--test", action="store_true", help="send a test picture instead of the screen")
+    options = parser.parse_args()
+    Gst.init(None)
+    loop = GLib.MainLoop()  # delivers the portal's D-Bus signals
+    threading.Thread(target=loop.run, daemon=True).start()
+    server = Server(options)
+    try:
+        server.serve()
+    except KeyboardInterrupt:
+        print("\nStopped.")
+        if server.portal:
+            server.portal.close()
+
+
+if __name__ == "__main__":
+    main()

@@ -78,6 +78,17 @@ data class VRSettings(
     val cursorAutoHideSeconds: Int = 5,
     val rightClickAction: RightClickAction = RightClickAction.BACK,
     val shortcutModifier: ShortcutModifier = ShortcutModifier.CTRL_ALT,
+    // ShineView: plastic headsets differ from the Cardboard V1 lens model.
+    /** Phone screen to lens distance override (focus wheel position), or null for the profile value. */
+    val lensDistanceMm: Float? = null,
+    /** Multiplies the profile's lens distortion: 0 = none, 1 = Cardboard V1. */
+    val distortionScale: Float = 1f,
+    /** The VR window leaves input focus with the game, so controllers work in it. */
+    val gamepadMode: Boolean = true,
+    /** Recentre automatically after looking away from the screen for a while. */
+    val autoRecenter: Boolean = true,
+    /** Highest YouTube resolution to play. */
+    val maxVideoHeight: Int = 1080,
 ) {
     /** Returns a copy with every value clamped to its supported range. */
     fun sanitized(): VRSettings = copy(
@@ -89,10 +100,13 @@ data class VRSettings(
         cursorSensitivity = cursorSensitivity.coerceIn(SENSITIVITY_RANGE),
         scrollSensitivity = scrollSensitivity.coerceIn(SENSITIVITY_RANGE),
         cursorAutoHideSeconds = cursorAutoHideSeconds.coerceIn(0, 60),
+        lensDistanceMm = lensDistanceMm?.coerceIn(LENS_DISTANCE_RANGE),
+        distortionScale = distortionScale.coerceIn(DISTORTION_RANGE),
+        maxVideoHeight = maxVideoHeight.coerceIn(360, 1080),
     )
 
     companion object {
-        const val DEFAULT_DIAGONAL_INCHES = 70f
+        const val DEFAULT_DIAGONAL_INCHES = 115f
         const val DEFAULT_DISTANCE_METERS = 2.0f
         const val DEFAULT_RENDER_SCALE = 1.0f
         const val DEFAULT_LENS_SEPARATION_MM = 64f
@@ -105,6 +119,9 @@ data class VRSettings(
         val DIAGONAL_RANGE = 20f..200f
         val DISTANCE_RANGE = 0.5f..6f
         val LENS_SEPARATION_RANGE = 50f..75f
+        const val DEFAULT_LENS_DISTANCE_MM = 42f
+        val LENS_DISTANCE_RANGE = 30f..60f
+        val DISTORTION_RANGE = 0f..2f
         val RENDER_SCALE_RANGE = 0.5f..1.0f
         val MIRROR_SCALE_RANGE = 0.5f..1.0f
         val SENSITIVITY_RANGE = 0.25f..4f
@@ -155,6 +172,11 @@ class VRSettingsRepository(context: Context) {
             cursorAutoHideSeconds = prefs.getInt(KEY_CURSOR_HIDE, defaults.cursorAutoHideSeconds),
             rightClickAction = enumPref(KEY_RIGHT_CLICK, defaults.rightClickAction),
             shortcutModifier = enumPref(KEY_SHORTCUT_MOD, defaults.shortcutModifier),
+            lensDistanceMm = if (prefs.contains(KEY_LENS_DISTANCE)) prefs.getFloat(KEY_LENS_DISTANCE, 0f) else null,
+            distortionScale = prefs.getFloat(KEY_DISTORTION, defaults.distortionScale),
+            gamepadMode = prefs.getBoolean(KEY_GAMEPAD, defaults.gamepadMode),
+            autoRecenter = prefs.getBoolean(KEY_AUTO_RECENTER, defaults.autoRecenter),
+            maxVideoHeight = prefs.getInt(KEY_MAX_VIDEO, defaults.maxVideoHeight),
         ).sanitized()
     }
 
@@ -176,6 +198,11 @@ class VRSettingsRepository(context: Context) {
             putInt(KEY_CURSOR_HIDE, s.cursorAutoHideSeconds)
             putString(KEY_RIGHT_CLICK, s.rightClickAction.name)
             putString(KEY_SHORTCUT_MOD, s.shortcutModifier.name)
+            if (s.lensDistanceMm != null) putFloat(KEY_LENS_DISTANCE, s.lensDistanceMm) else remove(KEY_LENS_DISTANCE)
+            putFloat(KEY_DISTORTION, s.distortionScale)
+            putBoolean(KEY_GAMEPAD, s.gamepadMode)
+            putBoolean(KEY_AUTO_RECENTER, s.autoRecenter)
+            putInt(KEY_MAX_VIDEO, s.maxVideoHeight)
         }
     }
 
@@ -200,5 +227,10 @@ class VRSettingsRepository(context: Context) {
         const val KEY_CURSOR_HIDE = "cursor_auto_hide_s"
         const val KEY_RIGHT_CLICK = "right_click_action"
         const val KEY_SHORTCUT_MOD = "shortcut_modifier"
+        const val KEY_LENS_DISTANCE = "lens_distance_mm"
+        const val KEY_DISTORTION = "distortion_scale"
+        const val KEY_GAMEPAD = "gamepad_mode"
+        const val KEY_AUTO_RECENTER = "auto_recenter"
+        const val KEY_MAX_VIDEO = "max_video_height"
     }
 }

@@ -1,15 +1,19 @@
 /*
- * NovaVR - Your Smartphone. Your Virtual Workspace.
- * Copyright (C) 2026 NovaVR contributors
+ * ShineView, based on NovaVR.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 package org.novavr.app.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import android.content.Context
+import android.content.Intent
+import android.hardware.input.InputManager
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.InputDevice
+import android.view.KeyEvent
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,341 +21,262 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.graphics.Color
-import org.novavr.app.mirror.MirrorState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import org.novavr.app.BuildConfig
 import org.novavr.app.R
-import org.novavr.app.novaApp
-import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import org.novavr.app.settings.DisplayMode
-import org.novavr.app.settings.VRSettings
+import org.novavr.app.input.accessibility.NovaAccessibilityService
+import org.novavr.app.mirror.MirrorState
+import org.novavr.app.pad.Pad
+import org.novavr.app.pad.PadMappings
+import org.novavr.app.pad.isNintendoLayout
 import org.novavr.app.ui.theme.NovaColors
-import org.novavr.app.utils.DeviceInfo
-import kotlin.math.roundToInt
 
+@Composable
+private fun rememberControllers(): List<InputDevice> {
+    val context = LocalContext.current
+    var pads by remember { mutableStateOf(PadMappings.controllers()) }
+    DisposableEffect(context) {
+        val manager = context.getSystemService(InputManager::class.java)
+        val listener = object : InputManager.InputDeviceListener {
+            override fun onInputDeviceAdded(id: Int) { pads = PadMappings.controllers() }
+            override fun onInputDeviceRemoved(id: Int) { pads = PadMappings.controllers() }
+            override fun onInputDeviceChanged(id: Int) { pads = PadMappings.controllers() }
+        }
+        manager.registerInputDeviceListener(listener, Handler(Looper.getMainLooper()))
+        onDispose { manager.unregisterInputDeviceListener(listener) }
+    }
+    return pads
+}
+
+/** Everything needed before the phone goes into the headset, on one page. */
 @Composable
 fun HomeScreen(
-    settings: VRSettings,
-    deviceInfo: DeviceInfo,
     mirrorState: MirrorState,
-    mirroringSupported: Boolean,
-    onStartMirroring: () -> Unit,
-    onStopMirroring: () -> Unit,
-    onReturnToVr: () -> Unit,
-    onDismissMirrorError: () -> Unit,
-    onStartTestPattern: () -> Unit,
-    onDisplayModeChange: (DisplayMode) -> Unit,
-    onScreenSizeChange: (Float) -> Unit,
-    onScreenDistanceChange: (Float) -> Unit,
-    onOpenCalibration: () -> Unit,
-    onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier,
+    onEnterVr: () -> Unit,
+    onStartGame: () -> Unit,
+    onReturnToGame: () -> Unit,
+    onStopGame: () -> Unit,
+    onDismissError: () -> Unit,
+    onSetUpController: (InputDevice) -> Unit,
+    onFitHeadset: () -> Unit,
+    onAdvanced: () -> Unit,
 ) {
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        val twoPane = maxWidth >= 720.dp
-        val primary: @Composable () -> Unit = {
-            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                Branding()
-                StartVrCard(
-                    deviceInfo = deviceInfo,
-                    mirrorState = mirrorState,
-                    mirroringSupported = mirroringSupported,
-                    onStartMirroring = onStartMirroring,
-                    onStopMirroring = onStopMirroring,
-                    onReturnToVr = onReturnToVr,
-                    onDismissMirrorError = onDismissMirrorError,
-                    onStartTestPattern = onStartTestPattern,
-                )
-                SectionCard("Display mode") {
-                    DisplayModeSelector(
-                        selected = settings.displayMode,
-                        portraitAspect = deviceInfo.portraitAspect,
-                        onSelect = onDisplayModeChange,
-                    )
-                }
+    val context = LocalContext.current
+    var overlayAllowed by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var shortcutsOn by remember { mutableStateOf(NovaAccessibilityService.isEnabledInSettings(context)) }
+    LifecycleResumeEffect(Unit) {
+        overlayAllowed = Settings.canDrawOverlays(context)
+        shortcutsOn = NovaAccessibilityService.isEnabledInSettings(context)
+        onPauseOrDispose { }
+    }
+    val controllers = rememberControllers()
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        Column {
+            Text("ShineView", style = MaterialTheme.typography.headlineLarge)
+            Text(stringResource(R.string.tagline), style = MaterialTheme.typography.bodyMedium, color = NovaColors.TextSecondary)
+        }
+
+        if (mirrorState is MirrorState.Active) {
+            SectionCard("Game running in VR") {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    NavTile(
-                        title = "Calibration",
-                        subtitle = "Align headset & test sensors",
-                        icon = R.drawable.ic_tune,
-                        onClick = onOpenCalibration,
-                        modifier = Modifier.weight(1f),
-                    )
-                    NavTile(
-                        title = "Settings",
-                        subtitle = "Rendering & comfort",
-                        icon = R.drawable.ic_settings,
-                        onClick = onOpenSettings,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Button(onClick = onReturnToGame, modifier = Modifier.weight(1f)) { Text("Back to game") }
+                    OutlinedButton(onClick = onStopGame, modifier = Modifier.weight(1f)) { Text("Stop") }
                 }
             }
         }
-        val secondary: @Composable () -> Unit = {
-            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                QuickSettings(settings, onScreenSizeChange, onScreenDistanceChange)
-                DeviceCard(deviceInfo)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            BigButton("Enter VR", "YouTube, laptop screen and menu", R.drawable.ic_vr, onEnterVr)
+            BigButton("Play a game in VR", "Choose “A single app”, then Lemuroid or GameHub", R.drawable.ic_cast, onStartGame)
+            if (mirrorState is MirrorState.Failed) {
+                Text(mirrorState.message, color = NovaColors.Error, style = MaterialTheme.typography.bodyMedium)
+                TextButton(onClick = onDismissError) { Text("OK") }
+            }
+        }
+
+        SectionCard("Controller") {
+            if (controllers.isEmpty()) {
                 Text(
-                    "NovaVR ${BuildConfig.VERSION_NAME} · GPL-3.0 · Works offline",
+                    "No controller connected. Hold its pairing button, then add it in the phone's Bluetooth settings.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedButton(onClick = { context.open(Settings.ACTION_BLUETOOTH_SETTINGS) }) { Text("Bluetooth settings") }
+            }
+            controllers.forEach { pad ->
+                val learned = remember(pad) { PadMappings(context).hasLearned(pad) }
+                Text(pad.name, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    when {
+                        learned -> "Buttons set up by you"
+                        isNintendoLayout(pad.vendorId, pad.name) -> "Switch layout detected"
+                        else -> "Xbox layout detected"
+                    } + ". If A and B are swapped or buttons do the wrong thing, set them up.",
                     style = MaterialTheme.typography.bodySmall,
                     color = NovaColors.TextSecondary,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                )
+                OutlinedButton(onClick = { onSetUpController(pad) }) { Text("Set up buttons") }
+            }
+        }
+
+        SectionCard("Permissions for games") {
+            Permission(
+                "Display over other apps", "Needed to show a game on the virtual screen.", overlayAllowed,
+            ) {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")),
                 )
             }
+            Permission(
+                "Controller shortcuts (recommended)",
+                "Lets the Home button recentre, resize and leave games. Without it, Home closes the game. In Accessibility, choose “ShineView controller shortcuts”. " +
+                    "If the switch is greyed out: App info → ⋮ → Allow restricted settings.",
+                shortcutsOn,
+            ) { context.startActivity(NovaAccessibilityService.settingsIntent()) }
         }
 
-        if (twoPane) {
-            Row(
-                Modifier.fillMaxSize().padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
-            ) {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 24.dp)) { primary() }
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 24.dp)) { secondary() }
-            }
-        } else {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                primary()
-                secondary()
-            }
-        }
-    }
-}
-
-@Composable
-private fun Branding() {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier
-                .size(52.dp)
-                .background(NovaColors.AccentDim, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(painterResource(R.drawable.ic_vr), contentDescription = null, tint = NovaColors.Accent)
-        }
-        Spacer(Modifier.width(14.dp))
-        Column {
-            Text("NovaVR", style = MaterialTheme.typography.headlineLarge)
+        SectionCard("Headset") {
             Text(
-                stringResource(R.string.tagline),
+                "Centre the phone on the thin line, then turn the headset's wheels until the picture is sharp. " +
+                    "Fine-tune inside VR under Settings.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = NovaColors.TextSecondary,
-            )
-        }
-    }
-}
-
-@Composable
-private fun StartVrCard(
-    deviceInfo: DeviceInfo,
-    mirrorState: MirrorState,
-    mirroringSupported: Boolean,
-    onStartMirroring: () -> Unit,
-    onStopMirroring: () -> Unit,
-    onReturnToVr: () -> Unit,
-    onDismissMirrorError: () -> Unit,
-    onStartTestPattern: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (mirrorState is MirrorState.Active) {
-            ActiveMirrorCard(mirrorState, onStopMirroring, onReturnToVr)
-        } else {
-            Button(
-                onClick = onStartMirroring,
-                enabled = mirroringSupported,
-                modifier = Modifier.fillMaxWidth().height(60.dp),
-                shape = MaterialTheme.shapes.large,
-                colors = ButtonDefaults.buttonColors(containerColor = NovaColors.Accent),
-            ) {
-                Icon(painterResource(R.drawable.ic_cast), contentDescription = null)
-                Spacer(Modifier.width(10.dp))
-                Text("Start screen mirroring", style = MaterialTheme.typography.titleMedium)
-            }
-            Text(
-                if (mirroringSupported) {
-                    "In the next dialog choose “A single app”, then pick the app to view in VR. " +
-                        "Put the phone in your headset with the screen divider centred."
-                } else {
-                    "Screen mirroring needs Android 14 or newer. The test pattern still works."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = NovaColors.TextSecondary,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-        }
-        OutlinedButton(
-            onClick = onStartTestPattern,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = MaterialTheme.shapes.large,
-        ) {
-            Icon(painterResource(R.drawable.ic_vr), contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Test pattern VR")
-        }
-        if (mirrorState is MirrorState.Failed) {
-            Notice(
-                text = mirrorState.message,
-                color = NovaColors.Error,
-                action = "Dismiss",
-                onAction = onDismissMirrorError,
-            )
-        }
-        if (!deviceInfo.isVrCapable) {
-            Notice(
-                text = when {
-                    !deviceInfo.glEs3Supported -> "OpenGL ES 3.0 is not supported on this device."
-                    else -> "Gyroscope or accelerometer missing: head tracking will not work."
-                },
-                color = NovaColors.Warning,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ActiveMirrorCard(state: MirrorState.Active, onStop: () -> Unit, onReturnToVr: () -> Unit) {
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = NovaColors.AccentDim.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, NovaColors.Accent),
-    ) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(10.dp).background(NovaColors.Success, CircleShape))
-                Spacer(Modifier.width(8.dp))
-                Text("Screen mirroring is on", style = MaterialTheme.typography.titleMedium)
-            }
-            Text(
-                "Sharing ${state.contentWidth} × ${state.contentHeight}" +
-                    if (state.vrVisible) " · VR view on" else " · VR view hidden",
-                style = MaterialTheme.typography.bodySmall,
-                color = NovaColors.TextSecondary,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = onReturnToVr, shape = MaterialTheme.shapes.large, modifier = Modifier.weight(1f)) {
-                    Text("Return to VR")
-                }
-                OutlinedButton(onClick = onStop, shape = MaterialTheme.shapes.large, modifier = Modifier.weight(1f)) {
-                    Text("Stop")
-                }
+                OutlinedButton(onClick = onFitHeadset, modifier = Modifier.weight(1f)) { Text("Fit test") }
+                OutlinedButton(onClick = onAdvanced, modifier = Modifier.weight(1f)) { Text("Advanced") }
             }
         }
+
+        SectionCard("Good to know") {
+            Text(
+                "• Laptop: start “ShineView Laptop” there, then open Laptop in VR.\n" +
+                    "• NewPipe: Share a video → ShineView plays it in VR.\n" +
+                    "• Look away from the screen for 3 seconds to recentre it.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        Text(
+            "Version ${BuildConfig.VERSION_NAME} · GPL-3.0 · Built on ShineView, Google Cardboard and NewPipe Extractor",
+            style = MaterialTheme.typography.bodySmall,
+            color = NovaColors.TextSecondary,
+        )
     }
 }
 
+private fun Context.open(action: String) = runCatching { startActivity(Intent(action)) }
+
 @Composable
-private fun Notice(text: String, color: Color, action: String? = null, onAction: () -> Unit = {}) {
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = color.copy(alpha = 0.12f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.4f)),
+private fun BigButton(title: String, subtitle: String, icon: Int, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().height(76.dp),
+        shape = MaterialTheme.shapes.large,
+        colors = ButtonDefaults.buttonColors(containerColor = NovaColors.Accent),
     ) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                painterResource(R.drawable.ic_warning),
-                contentDescription = null,
-                tint = color,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-            if (action != null) TextButton(onClick = onAction) { Text(action) }
+        Icon(painterResource(icon), contentDescription = null)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 1)
         }
     }
 }
 
 @Composable
-private fun QuickSettings(
-    settings: VRSettings,
-    onScreenSizeChange: (Float) -> Unit,
-    onScreenDistanceChange: (Float) -> Unit,
-) {
-    SectionCard("Basic settings") {
-        LabeledSlider(
-            label = "Screen size",
-            valueLabel = "${settings.screenDiagonalInches.roundToInt()}\"",
-            value = settings.screenDiagonalInches,
-            range = VRSettings.DIAGONAL_RANGE,
-            onValueChange = { onScreenSizeChange(it.roundToInt().toFloat()) },
-        )
-        LabeledSlider(
-            label = "Screen distance",
-            valueLabel = "%.1f m".format(settings.screenDistanceMeters),
-            value = settings.screenDistanceMeters,
-            range = VRSettings.DISTANCE_RANGE,
-            onValueChange = { onScreenDistanceChange((it * 10).roundToInt() / 10f) },
-        )
+private fun Permission(title: String, why: String, granted: Boolean, onOpen: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(why, style = MaterialTheme.typography.bodySmall, color = NovaColors.TextSecondary)
+        }
+        Spacer(Modifier.width(12.dp))
+        if (granted) Text("On ✓", color = NovaColors.Success) else TextButton(onClick = onOpen) { Text("Turn on") }
+    }
+}
+
+/** Asks for each button by its printed name, so any clone's numbering works. */
+class PadWizard(val device: InputDevice, private val mappings: PadMappings, private val onFinished: () -> Unit) {
+    private val order = listOf(
+        Pad.CONFIRM, Pad.BACK, Pad.SEARCH, Pad.RECENTER, Pad.L, Pad.R, Pad.ZL, Pad.ZR, Pad.MENU,
+    )
+    private val learned = LinkedHashMap<Int, Pad>()
+    private var step by mutableStateOf(0)
+    var warning by mutableStateOf<String?>(null)
+        private set
+
+    val current: Pad get() = order[step.coerceAtMost(order.lastIndex)]
+    val progress: String get() = "${(step + 1).coerceAtMost(order.size)} of ${order.size}"
+
+    fun onKey(event: KeyEvent): Boolean {
+        if (event.device?.descriptor != device.descriptor || !KeyEvent.isGamepadButton(event.keyCode)) return false
+        if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) return true
+        if (event.keyCode in learned) {
+            warning = "That button is already used for ${learned[event.keyCode]?.label}."
+            return true
+        }
+        learned[event.keyCode] = current
+        next()
+        return true
+    }
+
+    fun skip() = next()
+
+    private fun next() {
+        warning = null
+        if (step == order.lastIndex) {
+            if (learned.isNotEmpty()) mappings.save(device, learned)
+            onFinished()
+        } else {
+            step++
+        }
+    }
+
+    fun useAutomatic() {
+        mappings.clear(device)
+        onFinished()
     }
 }
 
 @Composable
-private fun DeviceCard(info: DeviceInfo) {
-    SectionCard("Connected device") {
-        InfoRow("Device", info.deviceName)
-        InfoRow("Android", "${info.androidVersion} (API ${info.sdkInt})")
-        InfoRow("Display", "${info.resolutionLabel} · ${info.aspectLabel}")
-        InfoRow(
-            "Refresh rate",
-            info.supportedRefreshRatesHz.takeIf { it.isNotEmpty() }
-                ?.joinToString(" / ") { "${it.roundToInt()}" }?.plus(" Hz")
-                ?: "${info.refreshRateHz.roundToInt()} Hz",
-        )
-        InfoRow("Panel", "%.1f\" · %.0f dpi".format(info.diagonalInches, info.xdpi))
-        InfoRow(
-            "OpenGL ES",
-            info.glEsVersion,
-            if (info.glEs3Supported) NovaColors.TextPrimary else NovaColors.Error,
-        )
-        InfoRow(
-            "Gyroscope",
-            if (info.hasGyroscope) info.gyroscopeMaxRateHz?.let { "Available · up to $it Hz" } ?: "Available"
-            else "Not found",
-            if (info.hasGyroscope) NovaColors.Success else NovaColors.Error,
-        )
-        InfoRow(
-            "Accelerometer",
-            if (info.hasAccelerometer) "Available" else "Not found",
-            if (info.hasAccelerometer) NovaColors.Success else NovaColors.Error,
-        )
-        val input by androidx.compose.ui.platform.LocalContext.current.novaApp.inputDevices.devices
-            .collectAsStateWithLifecycle()
-        InfoRow(
-            "Mouse / keyboard",
-            listOfNotNull(
-                input.mice.firstOrNull()?.let { "Mouse ✓" },
-                input.keyboards.firstOrNull()?.let { "Keyboard ✓" },
-            ).joinToString(" · ").ifEmpty { "None connected" },
-            if (input.hasMouse || input.hasKeyboard) NovaColors.Success else NovaColors.TextSecondary,
-        )
-        InfoRow(
-            "VR ready",
-            if (info.isVrCapable) "Yes" else "No",
-            if (info.isVrCapable) NovaColors.Success else NovaColors.Warning,
-        )
+fun PadWizardScreen(wizard: PadWizard, onBack: () -> Unit) {
+    val hint = when (wizard.current) {
+        Pad.MENU -> "On Xbox controllers: Menu (☰)"
+        Pad.ZL -> "On Xbox controllers: LT. If nothing happens, skip it."
+        Pad.ZR -> "On Xbox controllers: RT. If nothing happens, skip it."
+        else -> "Press the button with this letter printed on it."
+    }
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        ScreenTitleBar("Set up buttons", onBack)
+        Text(wizard.device.name, color = NovaColors.TextSecondary)
+        Text("Press  ${wizard.current.label}", style = MaterialTheme.typography.headlineLarge)
+        Text(hint, style = MaterialTheme.typography.bodyLarge)
+        Text(wizard.progress, color = NovaColors.TextSecondary)
+        wizard.warning?.let { Text(it, color = NovaColors.Warning) }
+        OutlinedButton(onClick = wizard::skip) { Text("Skip this button") }
+        TextButton(onClick = wizard::useAutomatic) { Text("Use automatic detection instead") }
     }
 }
