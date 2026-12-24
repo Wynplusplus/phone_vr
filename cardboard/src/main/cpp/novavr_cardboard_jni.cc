@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <new>
 
+#include "screen_params.h"
 #include "include/cardboard.h"
 
 #define LOG_TAG "NovaVR-Cardboard"
@@ -66,6 +67,10 @@ JNI_METHOD(void, nativeInitialize)(JNIEnv* env, jclass, jobject context) {
   }
   // The SDK creates its own global reference to the context.
   Cardboard_initializeAndroid(vm, context);
+}
+
+JNI_METHOD(void, nativeSetScreenDpi)(JNIEnv*, jclass, jfloat dpi) {
+  cardboard::screen_params::setScreenDpi(dpi);
 }
 
 JNI_METHOD(jbyteArray, nativeGetSavedDeviceParams)(JNIEnv* env, jclass) {

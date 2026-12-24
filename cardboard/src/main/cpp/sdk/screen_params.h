@@ -24,6 +24,8 @@ namespace cardboard::screen_params {
 static constexpr float kMetersPerInch = 0.0254f;
 #ifdef __ANDROID__
 void initializeAndroid(JavaVM* vm, jobject context);
+// Replaces the density reported by the system when dpi > 0.
+void setScreenDpi(float dpi);
 #endif
 void getScreenSizeInMeters(int width_pixels, int height_pixels,
                            float* out_width_meters, float* out_height_meters);

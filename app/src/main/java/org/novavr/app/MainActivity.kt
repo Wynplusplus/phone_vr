@@ -120,7 +120,8 @@ class MainActivity : ComponentActivity() {
                         wizard = PadWizard(pad, PadMappings(this), goHome)
                         destination = Destination.CONTROLLER
                     },
-                    onFitHeadset = { destination = Destination.CALIBRATION },
+                    onFitHeadset = { startActivity(TheaterActivity.fitIntent(this)) },
+                    onSensorTest = { destination = Destination.CALIBRATION },
                     onAdvanced = { destination = Destination.SETTINGS },
                 )
 

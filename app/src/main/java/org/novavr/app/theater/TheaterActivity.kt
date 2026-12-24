@@ -97,6 +97,15 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onSingleTapUp(e: MotionEvent) = true.also { onPad(Pad.CONFIRM) }
             override fun onLongPress(e: MotionEvent) = session.recenter()
+            // Swipes stand in for the arrows when no controller is at hand.
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+                val sideways = kotlin.math.abs(velocityX) > kotlin.math.abs(velocityY)
+                onPad(
+                    if (sideways) { if (velocityX > 0) Pad.RIGHT else Pad.LEFT }
+                    else if (velocityY > 0) Pad.DOWN else Pad.UP,
+                )
+                return true
+            }
         })
         setContentView(
             FrameLayout(this).apply {
@@ -126,11 +135,13 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         lifecycleScope.launch { settings.settings.collect { invalidate() } }
 
         push(HomePage(this))
+        if (intent.action == ACTION_FIT) push(FitPage(this))
         handleShare(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == ACTION_FIT && pages.lastOrNull() !is FitPage) push(FitPage(this))
         handleShare(intent)
     }
 
@@ -281,6 +292,8 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
     companion object {
         private const val REPEAT_DELAY_MS = 420L
         private const val REPEAT_MS = 120L
+        private const val ACTION_FIT = "org.shineview.app.FIT"
+        fun fitIntent(context: Context) = intent(context).setAction(ACTION_FIT)
         fun intent(context: Context) = Intent(context, TheaterActivity::class.java)
     }
 }

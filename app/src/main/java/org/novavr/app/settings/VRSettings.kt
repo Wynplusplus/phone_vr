@@ -109,7 +109,7 @@ data class VRSettings(
         const val DEFAULT_DIAGONAL_INCHES = 115f
         const val DEFAULT_DISTANCE_METERS = 2.0f
         const val DEFAULT_RENDER_SCALE = 1.0f
-        const val DEFAULT_LENS_SEPARATION_MM = 64f
+        const val DEFAULT_LENS_SEPARATION_MM = 62f
         const val DEFAULT_MIRROR_SCALE = 0.75f
 
         /** Steps used by the in-VR size / distance controls. */

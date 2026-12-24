@@ -13,6 +13,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.PowerManager
 import android.view.Display
+import org.novavr.cardboard.ScreenDensity
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -108,8 +109,8 @@ data class DeviceInfo(
                     ?: max(metrics.widthPixels, metrics.heightPixels),
                 displayShortPx = min(physW, physH).takeIf { it > 0 }
                     ?: min(metrics.widthPixels, metrics.heightPixels),
-                xdpi = metrics.xdpi,
-                ydpi = metrics.ydpi,
+                xdpi = ScreenDensity.correct(metrics.xdpi),
+                ydpi = ScreenDensity.correct(metrics.ydpi),
                 refreshRateHz = display?.refreshRate ?: 60f,
                 supportedRefreshRatesHz = refreshRates,
                 glEsVersion = "$glMajor.$glMinor",

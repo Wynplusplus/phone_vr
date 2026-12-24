@@ -82,6 +82,7 @@ fun HomeScreen(
     onSetUpController: (InputDevice) -> Unit,
     onFitHeadset: () -> Unit,
     onAdvanced: () -> Unit,
+    onSensorTest: () -> Unit,
 ) {
     val context = LocalContext.current
     var overlayAllowed by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
@@ -162,13 +163,14 @@ fun HomeScreen(
         SectionCard("Headset") {
             Text(
                 "Centre the phone on the thin line, then turn the headset's wheels until the picture is sharp. " +
-                    "Fine-tune inside VR under Settings.",
+                    "“Fit headset” fine-tunes it while you wear it, with the controller or by swiping.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = onFitHeadset, modifier = Modifier.weight(1f)) { Text("Fit test") }
+                OutlinedButton(onClick = onFitHeadset, modifier = Modifier.weight(1f)) { Text("Fit headset") }
                 OutlinedButton(onClick = onAdvanced, modifier = Modifier.weight(1f)) { Text("Advanced") }
             }
+            TextButton(onClick = onSensorTest) { Text("Motion sensor test") }
         }
 
         SectionCard("Good to know") {
@@ -180,7 +182,7 @@ fun HomeScreen(
             )
         }
         Text(
-            "Version ${BuildConfig.VERSION_NAME} · GPL-3.0 · Built on ShineView, Google Cardboard and NewPipe Extractor",
+            "Version ${BuildConfig.VERSION_NAME} · GPL-3.0 · Built on NovaVR, Google Cardboard and NewPipe Extractor",
             style = MaterialTheme.typography.bodySmall,
             color = NovaColors.TextSecondary,
         )

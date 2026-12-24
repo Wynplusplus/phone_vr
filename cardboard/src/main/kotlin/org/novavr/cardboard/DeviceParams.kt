@@ -35,6 +35,22 @@ object DeviceParams {
     }.getOrNull()
 
     /**
+     * Starting point for the VR Shinecon. Its maker publishes no lens data, so
+     * these are typical figures for its large, adjustable lenses; the fit page
+     * tunes them by eye. The edge of the view is where the Fairphone-sized
+     * screen ends rather than Cardboard V1's narrow 40 degrees.
+     */
+    fun shinecon(cardboardV1: ByteArray): ByteArray =
+        CardboardDevice.DeviceParams.parseFrom(cardboardV1).toBuilder()
+            .setVendor("VR Shinecon")
+            .setModel("Adjustable headset")
+            .setInterLensDistance(0.062f)
+            .setVerticalAlignment(CardboardDevice.DeviceParams.VerticalAlignmentType.CENTER)
+            .clearLeftEyeFieldOfViewAngles()
+            .addAllLeftEyeFieldOfViewAngles(List(4) { 46f })
+            .build().toByteArray()
+
+    /**
      * Adapts [params] to a clamp-style plastic headset: the phone is held
      * centred on the lenses (Cardboard rests it on a tray), and lens distance
      * and distortion strength can be tuned by eye.

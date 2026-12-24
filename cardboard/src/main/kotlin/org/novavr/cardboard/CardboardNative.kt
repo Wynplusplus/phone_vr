@@ -51,6 +51,7 @@ object CardboardNative {
             .getDisplay(Display.DEFAULT_DISPLAY)
         val displayContext = if (display != null) app.createDisplayContext(display) else app
         nativeInitialize(displayContext)
+        nativeSetScreenDpi(ScreenDensity.override())
         initialized = true
     }
 
@@ -63,15 +64,16 @@ object CardboardNative {
 
     /**
      * The active headset profile: parameters saved by a previous Cardboard
-     * viewer pairing if present, otherwise the Cardboard V1 profile.
+     * viewer pairing if present, otherwise the VR Shinecon profile.
      * Requires [initialize].
      */
     fun headsetProfileParams(): ByteArray {
         check(initialized) { "CardboardNative.initialize() must be called first" }
-        return savedDeviceParams() ?: cardboardV1DeviceParams()
+        return savedDeviceParams() ?: DeviceParams.shinecon(cardboardV1DeviceParams())
     }
 
     @JvmStatic private external fun nativeInitialize(context: Context)
+    @JvmStatic private external fun nativeSetScreenDpi(dpi: Float)
     @JvmStatic private external fun nativeGetSavedDeviceParams(): ByteArray?
     @JvmStatic private external fun nativeGetCardboardV1DeviceParams(): ByteArray?
 

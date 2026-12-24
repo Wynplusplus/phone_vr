@@ -24,6 +24,7 @@ namespace cardboard::screen_params {
 namespace {
 JavaVM* vm_;
 jobject context_;
+float dpi_override_ = 0.0f;
 
 jclass screen_pixel_density_class_;
 jclass screen_params_utils_class_;
@@ -75,9 +76,12 @@ void initializeAndroid(JavaVM* vm, jobject context) {
   LoadJNIResources(env);
 }
 
+void setScreenDpi(float dpi) { dpi_override_ = dpi; }
+
 void getScreenSizeInMeters(int width_pixels, int height_pixels,
                            float* out_width_meters, float* out_height_meters) {
-  const DisplayMetrics display_metrics = getDisplayMetrics();
+  DisplayMetrics display_metrics = getDisplayMetrics();
+  if (dpi_override_ > 0.0f) display_metrics = {dpi_override_, dpi_override_};
 
   *out_width_meters = (width_pixels / display_metrics.xdpi) * kMetersPerInch;
   *out_height_meters = (height_pixels / display_metrics.ydpi) * kMetersPerInch;

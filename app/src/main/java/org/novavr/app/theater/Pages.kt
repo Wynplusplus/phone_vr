@@ -108,6 +108,42 @@ class GamesPage(host: TheaterHost) : Page(host) {
     }
 }
 
+/** Lens tuning by eye: a cross shows a double image, straight lines show wrong lens correction. */
+class FitPage(host: TheaterHost) : Page(host) {
+    override fun draw(p: Painter) {
+        p.background()
+        for (i in 0..16) p.box(i * 80f - 1.5f, 0f, 3f, 720f, Painter.CARD_FOCUS, 0f)
+        for (i in 0..9) p.box(0f, i * 80f - 1.5f, 1280f, 3f, Painter.CARD_FOCUS, 0f)
+        p.box(637f, 200f, 6f, 320f, Painter.TEXT, 0f)
+        p.box(480f, 357f, 320f, 6f, Painter.TEXT, 0f)
+        val s = host.settings.current
+        val center = android.graphics.Paint.Align.CENTER
+        p.box(140f, 30f, 1000f, 150f, Painter.CARD)
+        p.text("Turn the headset's wheels until this is sharp", 640f, 84f, 38f, bold = true, align = center)
+        p.text("Then press or swipe the arrows. X = reset, B = done", 640f, 142f, 32f, align = center)
+        p.box(140f, 540f, 1000f, 150f, Painter.CARD)
+        p.text("‹ ›  until there is only one cross:  %.0f mm".format(spacing(s)), 640f, 598f, 34f, bold = true, align = center)
+        p.text("Up / Down  until lines are straight:  ${(s.distortionScale * 100).roundToInt()} %", 640f, 656f, 34f, bold = true, align = center)
+    }
+
+    private fun spacing(s: VRSettings) = s.lensSeparationMm ?: VRSettings.DEFAULT_LENS_SEPARATION_MM
+
+    override fun onPad(pad: Pad): Boolean {
+        when (pad) {
+            Pad.LEFT -> host.settings.update { it.copy(lensSeparationMm = spacing(it) - 1f) }
+            Pad.RIGHT -> host.settings.update { it.copy(lensSeparationMm = spacing(it) + 1f) }
+            Pad.UP -> host.settings.update { it.copy(distortionScale = it.distortionScale + 0.1f) }
+            Pad.DOWN -> host.settings.update { it.copy(distortionScale = it.distortionScale - 0.1f) }
+            Pad.SEARCH -> host.settings.update {
+                it.copy(lensSeparationMm = null, lensDistanceMm = null, distortionScale = 1f)
+            }
+            Pad.CONFIRM -> Unit
+            else -> return false
+        }
+        return true
+    }
+}
+
 class SettingsPage(host: TheaterHost) : Page(host) {
     private class Row(val title: String, val value: (VRSettings) -> String, val change: (VRSettings, Int) -> VRSettings)
 
@@ -118,8 +154,8 @@ class SettingsPage(host: TheaterHost) : Page(host) {
         Row("Screen distance", { "%.2f m".format(it.screenDistanceMeters) }) { s, d ->
             s.copy(screenDistanceMeters = s.screenDistanceMeters + d * VRSettings.DISTANCE_STEP)
         },
-        Row("Double image?  Lens spacing", { "%.0f mm".format(it.lensSeparationMm ?: 60f) }) { s, d ->
-            s.copy(lensSeparationMm = (s.lensSeparationMm ?: 60f) + d)
+        Row("Double image?  Lens spacing", { "%.0f mm".format(it.lensSeparationMm ?: VRSettings.DEFAULT_LENS_SEPARATION_MM) }) { s, d ->
+            s.copy(lensSeparationMm = (s.lensSeparationMm ?: VRSettings.DEFAULT_LENS_SEPARATION_MM) + d)
         },
         Row("Curved edges?  Lens correction", { "${(it.distortionScale * 100).roundToInt()} %" }) { s, d ->
             s.copy(distortionScale = s.distortionScale + d * 0.1f)
@@ -145,7 +181,7 @@ class SettingsPage(host: TheaterHost) : Page(host) {
 
     override fun draw(p: Painter) {
         p.background()
-        p.frame("Settings", "Left / Right  Change     B  Back")
+        p.frame("Settings", "Left / Right  Change     X  Fit headset     B  Back")
         val s = host.settings.current
         rows.forEachIndexed { i, row ->
             val y = 112f + i * 60f
@@ -162,6 +198,7 @@ class SettingsPage(host: TheaterHost) : Page(host) {
             Pad.DOWN -> focus = (focus + 1) % rows.size
             Pad.LEFT -> host.settings.update { rows[focus].change(it, -1) }
             Pad.RIGHT, Pad.CONFIRM -> host.settings.update { rows[focus].change(it, 1) }
+            Pad.SEARCH -> host.push(FitPage(host))
             else -> return false
         }
         return true
