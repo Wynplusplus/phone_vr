@@ -146,7 +146,7 @@ class FedoraPage(host: TheaterHost) : Page(host) {
                 installed -> "Left stick or mouse = pointer, A = click, X = right-click, Y = type, + = Enter, up / down = scroll, " +
                     "B = this menu (with a keyboard: Ctrl+Alt+M)."
                 else -> "It downloads about 1.5 GB and needs 6 GB of storage. You can watch the progress in Termux; keep it open and " +
-                    "the phone charging until it says “Done”. Then press Home and +, and start Fedora here."
+                    "the phone charging until it says “Done”. If Termux asks a question first, answer it with the arrows and A. Then press Home and +, and start Fedora here."
             },
             56f, y, 30f, Painter.DIM,
         )
@@ -158,13 +158,14 @@ class FedoraPage(host: TheaterHost) : Page(host) {
         if (host.activity.packageManager.getLaunchIntentForPackage(TERMUX) == null) return false
         when {
             pad == Pad.RECENTER -> host.startGame(TERMUX)
-            pad == Pad.SEARCH || !setUpBefore -> {
-                prefs.edit { putBoolean("setup_started", true) }
-                host.startGame(TERMUX, setupCommand())
-            }
+            pad == Pad.SEARCH || !setUpBefore ->
+                host.startGame(TERMUX, setupCommand()) { prefs.edit { putBoolean("setup_started", true) } }
             else -> {
                 startedAt = android.os.SystemClock.uptimeMillis()
-                launcher.runIn(TERMUX, "fedora", "Starting Fedora…")
+                launcher.runIn(TERMUX, "fedora", "Starting Fedora…") {
+                    startedAt = 0L
+                    host.startGame(TERMUX, "fedora") // shows what Termux asks
+                }
             }
         }
         return true

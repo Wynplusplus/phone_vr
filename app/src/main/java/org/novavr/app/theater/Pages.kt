@@ -34,7 +34,7 @@ interface TheaterHost {
     /** Redraw the current page. */
     fun invalidate()
     /** Asks which app to share; [packageName] is the one the player chose here. */
-    fun startGame(packageName: String?, command: String? = null)
+    fun startGame(packageName: String?, command: String? = null, onTyped: () -> Unit = {})
     fun resumeGame()
     fun endGame()
 }

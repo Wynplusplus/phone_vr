@@ -4,8 +4,10 @@
  */
 package org.novavr.app.ui
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.input.InputManager
 import android.net.Uri
 import android.os.Handler
@@ -41,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,11 +54,14 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.novavr.app.BuildConfig
 import org.novavr.app.R
+import org.novavr.app.setup.IncludedApps
 import org.novavr.app.input.accessibility.NovaAccessibilityService
 import org.novavr.app.mirror.MirrorState
 import org.novavr.app.pad.Pad
@@ -132,6 +138,8 @@ fun HomeScreen(
                 TextButton(onClick = onDismissError) { Text("OK") }
             }
         }
+
+        IncludedAppsCard()
 
         SectionCard("Controller") {
             if (controllers.isEmpty()) {
@@ -253,15 +261,54 @@ private fun BigButton(title: String, subtitle: String, icon: Int, onClick: () ->
     }
 }
 
+/** Only in the "full" build. */
 @Composable
-private fun Permission(title: String, why: String, granted: Boolean, onOpen: () -> Unit) {
+private fun IncludedAppsCard() {
+    val context = LocalContext.current
+    val included = remember { IncludedApps(context) }
+    val apps = remember { included.list() }
+    if (apps.isEmpty()) return
+    val scope = rememberCoroutineScope()
+    var installed by remember { mutableStateOf(apps.filter(included::isInstalled)) }
+    var busy by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        installed = apps.filter(included::isInstalled)
+        onPauseOrDispose { }
+    }
+    DisposableEffect(Unit) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                installed = apps.filter(included::isInstalled)
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+    SectionCard("Included apps") {
+        apps.forEach { app ->
+            Permission(
+                app.name, "${app.purpose} GPL-3.0, source: ${app.source}", app in installed,
+                on = "Installed ✓", off = if (busy) "Wait…" else "Install",
+            ) {
+                if (!busy) scope.launch {
+                    busy = true
+                    try { included.install(app) } finally { busy = false }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Permission(title: String, why: String, granted: Boolean, on: String = "On ✓", off: String = "Turn on", onOpen: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(why, style = MaterialTheme.typography.bodySmall, color = NovaColors.TextSecondary)
         }
         Spacer(Modifier.width(12.dp))
-        if (granted) Text("On ✓", color = NovaColors.Success) else TextButton(onClick = onOpen) { Text("Turn on") }
+        if (granted) Text(on, color = NovaColors.Success) else TextButton(onClick = onOpen) { Text(off) }
     }
 }
 

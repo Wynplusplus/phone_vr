@@ -94,7 +94,14 @@ laptop's certificate when pairing, so pair on a network you trust.
 
 ## Build
 
-`./gradlew assembleRelease` with JDK 21, Android platform 37 and NDK 29. Signing
+`./gradlew assembleStandardRelease` with JDK 21, Android platform 37 and NDK 29.
+
+`tools/fetch-apps.sh && ./gradlew assembleFullRelease` builds the all-in-one
+version. It also carries the unmodified official APKs of
+[Termux 0.118.3](https://github.com/termux/termux-app/tree/v0.118.3) and
+[Lemuroid 1.17.0](https://github.com/Swordfish90/Lemuroid/tree/1.17.0), both
+GPL-3.0, and offers to install them on ShineView's start page. Fedora is not
+included: it is downloaded when you install it from the Fedora tile. Signing
 uses `keystore.properties`; keep that file and `shineview.jks`, since updates
 must be signed with the same key.
 
@@ -317,9 +324,9 @@ sdkmanager "ndk;29.0.14206865" "cmake;3.22.1"
 The first build also downloads `protoc` from Maven Central. Then:
 
 ```bash
-./gradlew assembleDebug          # app/build/outputs/apk/debug/app-debug.apk
-./gradlew testDebugUnitTest      # unit tests
-./gradlew assembleRelease        # minified release build (unsigned)
+./gradlew assembleStandardDebug          # app/build/outputs/apk/standard/debug/app-standard-debug.apk
+./gradlew testStandardDebugUnitTest      # unit tests
+./gradlew assembleStandardRelease        # minified release build (unsigned)
 ```
 
 You can also open the folder in Android Studio and run the `app`
@@ -331,7 +338,7 @@ configuration.
    phone.
 2. Install the APK:
    ```bash
-   adb install -r app/build/outputs/apk/debug/app-debug.apk
+   adb install -r app/build/outputs/apk/standard/debug/app-standard-debug.apk
    ```
 3. Launch **NovaVR** and run **Calibration** once.
 4. Tap **Start screen mirroring**. Allow **Display over other apps** the first

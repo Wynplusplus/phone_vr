@@ -88,7 +88,7 @@ class VrLauncher(private val service: NovaAccessibilityService) {
      * Types [text] once a text field or terminal of [packageName] has the focus.
      * @param onDone false if no such field appeared in time.
      */
-    fun type(packageName: String?, text: String, onDone: (Boolean) -> Unit = {}) {
+    fun type(packageName: String?, text: String, timeoutMs: Long = TYPE_TIMEOUT_MS, onDone: (Boolean) -> Unit = {}) {
         if (!canType) return onDone(false)
         val started = SystemClock.uptimeMillis()
         repeatUntilDone {
@@ -103,7 +103,7 @@ class VrLauncher(private val service: NovaAccessibilityService) {
                     onDone(true)
                     true
                 }
-                SystemClock.uptimeMillis() - started > TYPE_TIMEOUT_MS -> {
+                SystemClock.uptimeMillis() - started > timeoutMs -> {
                     Log.w(TAG, "nothing to type into")
                     onDone(false)
                     true
@@ -113,14 +113,18 @@ class VrLauncher(private val service: NovaAccessibilityService) {
         }
     }
 
-    /** Opens [packageName], enters [command] there and comes straight back to the menu. */
-    fun runIn(packageName: String, command: String, title: String) {
+    /**
+     * Opens [packageName], enters [command] there and comes straight back to the menu.
+     * @param onBlocked the app does not take text, e.g. because it asks something first.
+     */
+    fun runIn(packageName: String, command: String, title: String, onBlocked: () -> Unit) {
         val app = service.packageManager.getLaunchIntentForPackage(packageName) ?: return
         cover(title, "")
         service.startActivity(app)
         // Let the app come to the front first; its previous field may still be reported.
         handler.postDelayed({
-            type(packageName, command + "\n") {
+            type(packageName, command + "\n") { typed ->
+                if (!typed) return@type onBlocked()
                 handler.postDelayed({
                     service.startActivity(TheaterActivity.intent(service).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     handler.postDelayed(::uncover, SETTLE_MS)
@@ -235,6 +239,9 @@ class VrLauncher(private val service: NovaAccessibilityService) {
         private const val RECENTS_TICKS = 5
         private const val SHARE_TIMEOUT_MS = 20_000L
         private const val TYPE_TIMEOUT_MS = 8_000L
+
+        /** A new app may first unpack itself and ask for permissions. */
+        const val FIRST_START_TIMEOUT_MS = 180_000L
         private const val SETTLE_MS = 700L
 
         /** Typing into other apps needs Android 13. */

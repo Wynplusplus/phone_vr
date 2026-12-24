@@ -41,6 +41,19 @@ android {
         }
     }
 
+    // "full" also carries Termux and Lemuroid; run tools/fetch-apps.sh first.
+    flavorDimensions += "apps"
+    productFlavors {
+        create("standard") {
+            dimension = "apps"
+            isDefault = true
+        }
+        create("full") {
+            dimension = "apps"
+            versionNameSuffix = "-full"
+        }
+    }
+
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
@@ -81,6 +94,12 @@ android {
         // Lets plain JVM tests touch android.* constants.
         unitTests.isReturnDefaultValues = true
     }
+}
+
+// Never build an incomplete "full" APK by accident.
+val includedApps = listOf("com.termux", "com.swordfish.lemuroid").map { file("src/full/assets/apps/$it.apk") }
+tasks.matching { it.name == "preFullDebugBuild" || it.name == "preFullReleaseBuild" }.configureEach {
+    doFirst { check(includedApps.all(File::exists)) { "Run tools/fetch-apps.sh first" } }
 }
 
 kotlin {

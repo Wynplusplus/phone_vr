@@ -56,7 +56,7 @@ class GameApps(context: Context) {
      * With "Controller shortcuts" on, ShineView answers the dialog itself.
      * @param command typed into the app once it is shown.
      */
-    fun choose(activity: Activity, packageName: String?, command: String? = null) {
+    fun choose(activity: Activity, packageName: String?, command: String? = null, onTyped: () -> Unit = {}) {
         val ask = if (ScreenMirrorService.isSupported && ScreenMirrorService.canShowOverlay(activity)) {
             Intent(activity, ShareActivity::class.java)
         } else {
@@ -69,7 +69,11 @@ class GameApps(context: Context) {
         val game = packageName?.let(app.packageManager::getLaunchIntentForPackage)
         if (packageName != null && game != null) {
             VrLauncher.current?.let { launcher ->
-                launcher.share(name(packageName)) { command?.let { launcher.type(packageName, it + "\n") } }
+                launcher.share(name(packageName)) {
+                    if (command != null) {
+                        launcher.type(packageName, command + "\n", VrLauncher.FIRST_START_TIMEOUT_MS) { if (it) onTyped() }
+                    }
+                }
             }
         }
         activity.startActivities(listOfNotNull(game, ask).toTypedArray())

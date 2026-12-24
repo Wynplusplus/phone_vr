@@ -273,9 +273,9 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         session.setLayers(content = page.showsContent, panel = page.showsPanel)
     }
 
-    override fun startGame(packageName: String?, command: String?) {
+    override fun startGame(packageName: String?, command: String?, onTyped: () -> Unit) {
         endGame() // Android shares one app per session.
-        GameApps(this).choose(this, packageName, command)
+        GameApps(this).choose(this, packageName, command, onTyped)
         finish()
     }
 
