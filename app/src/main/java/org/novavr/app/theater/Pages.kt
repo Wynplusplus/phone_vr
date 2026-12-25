@@ -34,7 +34,7 @@ interface TheaterHost {
     /** Redraw the current page. */
     fun invalidate()
     /** Asks which app to share; [packageName] is the one the player chose here. */
-    fun startGame(packageName: String?, command: String? = null, onTyped: () -> Unit = {})
+    fun startGame(packageName: String?)
     fun resumeGame()
     fun endGame()
     /** What a button does outside the pages: recentre, screen size and distance. */
@@ -85,7 +85,7 @@ class HomePage(host: TheaterHost) : Page(host) {
         Triple("YouTube", "Search and watch, no account", ::YouTubePage),
         Triple("My media", "Videos and music on this phone", { h: TheaterHost -> MediaPage(h) }),
         Triple("Laptop", "Mirror your computer's screen", ::LaptopPage),
-        Triple("Terminal", "Termux command line", ::TerminalPage),
+        Triple("Terminal", "Linux command line", ::TerminalPage),
         Triple("Settings", "Screen size, focus and lenses", ::SettingsPage),
     )
     private var focus = 0

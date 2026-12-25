@@ -4,45 +4,38 @@
  */
 package org.novavr.app.theater
 
-import android.content.ClipboardManager
-import android.content.Intent
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
-import android.widget.Toast
 import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TextStyle
 import com.termux.terminal.WcWidth
-import org.novavr.app.input.accessibility.VrLauncher
-import org.novavr.app.mirror.ScreenMirrorService
 import org.novavr.app.pad.Pad
-import org.novavr.app.terminal.TermuxShell
+import org.novavr.app.terminal.Shell
 
-/** Termux's command line inside ShineView. */
+/** A command line with Termux's programs, running inside ShineView. */
 class TerminalPage(host: TheaterHost) : Page(host) {
     private val main = Handler(Looper.getMainLooper())
     private var scroll = 0
     private var redrawPending = false
     private val redraw = Runnable { redrawPending = false; host.invalidate() }
 
-    private val terminal get() = TermuxShell.terminal
-    private val installed get() = host.activity.packageManager.getLaunchIntentForPackage(GameApps.TERMUX) != null
-    private val auto get() = VrLauncher.canType && VrLauncher.current != null
+    private val terminal get() = Shell.terminal
 
     override fun onShow() {
-        TermuxShell.onChange = {
+        Shell.onChange = {
             // Fast output would otherwise draw hundreds of times a second.
             if (!redrawPending) { redrawPending = true; main.postDelayed(redraw, 33) }
         }
-        TermuxShell.listen(host.activity.applicationContext)
+        if (Shell.state == Shell.State.Idle) Shell.start(host.activity)
         host.invalidate()
     }
 
     override fun onHide() {
-        TermuxShell.onChange = {}
+        Shell.onChange = {}
         main.removeCallbacks(redraw)
         redrawPending = false
     }
@@ -51,19 +44,21 @@ class TerminalPage(host: TheaterHost) : Page(host) {
         val t = terminal
         if (t != null) return drawTerminal(p, t)
         p.background()
-        if (!installed) {
-            p.frame("Terminal", "B  Back")
-            p.paragraph("The command line comes from the Termux app, which is not installed. Get it from F-Droid, or install ShineView's full version, which includes it.", 56f, 190f, 38f)
-            return
-        }
-        p.frame("Terminal", if (auto) "A  Connect     B  Back" else "A  Copy the command and open Termux     B  Back")
+        val state = Shell.state
+        val waiting = state is Shell.State.SettingUp
+        p.frame("Terminal", if (waiting) "B  Menu" else "A  Start the command line     B  Menu")
         val y = p.paragraph(
-            if (auto) "Press A to connect to Termux. This page then shows its command line. The first time, Termux may ask something: answer with the arrows and A."
-            else "Take the phone out of the headset and press A: Termux opens. Hold a finger on its screen, tap Paste and press Enter. Then come back here.",
+            when (state) {
+                is Shell.State.SettingUp -> "Setting up the command line: ${state.percent} %. This is needed only once."
+                is Shell.State.Failed -> "${state.reason} Press A to try again."
+                is Shell.State.Ended -> "The command line has ended. Press A to start it again."
+                else -> "Press A to start the command line."
+            },
             56f, 190f, 38f,
         )
         p.paragraph(
-            "Then:  Y = type,  A = Enter,  arrows = earlier commands,  X = Ctrl+C,  L = Tab,  ZL / ZR = scroll,  B = menu (the shell keeps running).",
+            "Y = type,  A = Enter,  arrows = earlier commands,  X = Ctrl+C,  L = Tab,  ZL / ZR = scroll,  B = menu (programs keep running).\n" +
+                "Install programs with “pkg install” and a name, for example: pkg install python",
             56f, y + 30f, 32f, Painter.DIM,
         )
     }
@@ -132,33 +127,13 @@ class TerminalPage(host: TheaterHost) : Page(host) {
     private fun send(text: String?) {
         if (text == null) return
         scroll = 0
-        TermuxShell.send(text)
-    }
-
-    private fun connect() {
-        if (!installed) return
-        val command = TermuxShell.command(host.activity)
-        val launcher = VrLauncher.current
-        if (launcher != null && VrLauncher.canType) {
-            launcher.runIn(GameApps.TERMUX, command, "Connecting to Termux…") {
-                // Shows what Termux asks, then comes back here.
-                val app = host.activity.applicationContext
-                host.startGame(GameApps.TERMUX, command) {
-                    app.startService(ScreenMirrorService.stopIntent(app))
-                    app.startActivity(TheaterActivity.terminalIntent(app).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
-            }
-            return
-        }
-        host.activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(TermuxShell.clip(host.activity))
-        Toast.makeText(host.activity, "Hold a finger on the screen, tap Paste, press Enter", Toast.LENGTH_LONG).show()
-        host.activity.startActivity(host.activity.packageManager.getLaunchIntentForPackage(GameApps.TERMUX))
+        Shell.send(text)
     }
 
     override fun onPad(pad: Pad): Boolean {
         if (terminal == null) {
             if (pad != Pad.CONFIRM) return false
-            connect()
+            Shell.start(host.activity)
             return true
         }
         when (pad) {
@@ -169,8 +144,8 @@ class TerminalPage(host: TheaterHost) : Page(host) {
             Pad.CONFIRM, Pad.MENU -> send("\r")
             Pad.SEARCH -> send("\u0003")
             Pad.L -> send("\t")
-            Pad.ZL -> scroll += TermuxShell.ROWS / 2
-            Pad.ZR -> scroll = (scroll - TermuxShell.ROWS / 2).coerceAtLeast(0)
+            Pad.ZL -> scroll += Shell.ROWS / 2
+            Pad.ZR -> scroll = (scroll - Shell.ROWS / 2).coerceAtLeast(0)
             Pad.RECENTER -> host.push(
                 KeyboardPage(host, "Command", maxLength = 300, terminal = true) { send(if (it == "\u0003") it else it + "\r") },
             )

@@ -12,6 +12,8 @@ val keystoreProperties = Properties().apply {
     if (keystoreFile.exists()) keystoreFile.inputStream().use { load(it) }
 }
 
+val abis = (findProperty("abis") as String? ?: "arm64-v8a").split(",")
+
 android {
     namespace = "org.novavr.app"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -20,15 +22,12 @@ android {
         applicationId = "org.shineview.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 7
-        versionName = "1.6.0"
+        versionCode = 8
+        versionName = "1.7.0"
 
-        // One APK containing all supported architectures.
+        // Phones are arm64-v8a. For the emulator: -Pabis=x86_64
         ndk {
-            abiFilters += listOf(
-                "arm64-v8a",
-                "x86_64"
-            )
+            abiFilters += abis
         }
     }
 
@@ -41,7 +40,7 @@ android {
         }
     }
 
-    // "full" also carries Termux and Lemuroid; run tools/fetch-apps.sh first.
+    // "full" also carries Lemuroid; run tools/fetch-apps.sh first.
     flavorDimensions += "apps"
     productFlavors {
         create("standard") {
@@ -99,16 +98,17 @@ android {
 }
 
 // Never build an incomplete "full" APK by accident.
-val includedApps = listOf("com.termux", "com.swordfish.lemuroid").map { file("src/full/assets/apps/$it.apk") }
+val includedApps = listOf(file("src/full/assets/apps/com.swordfish.lemuroid.apk"))
 tasks.matching { it.name == "preFullDebugBuild" || it.name == "preFullReleaseBuild" }.configureEach {
     doFirst { check(includedApps.all(File::exists)) { "Run tools/fetch-apps.sh first" } }
 }
 
-val cores = listOf(
+val nativeFiles = listOf(
     "fceumm", "mednafen_supafaust", "mupen64plus_next_gles3", "gambatte", "mgba", "blastem", "pcsx_rearmed", "mednafen_pce_fast", "stella",
-).flatMap { core -> listOf("arm64-v8a", "x86_64").map { file("src/main/jniLibs/$it/lib${core}_libretro_android.so") } }
+).flatMap { core -> abis.map { file("src/main/jniLibs/$it/lib${core}_libretro_android.so") } } +
+    listOf("proot", "proot-loader", "talloc", "android-shmem", "termux-bootstrap").flatMap { lib -> abis.map { file("src/main/jniLibs/$it/lib$lib.so") } }
 tasks.matching { it.name == "preBuild" }.configureEach {
-    doFirst { check(cores.all(File::exists)) { "Run tools/fetch-cores.sh first" } }
+    doFirst { check(nativeFiles.all(File::exists)) { "Run tools/fetch-cores.sh and tools/fetch-terminal.sh first" } }
 }
 
 kotlin {

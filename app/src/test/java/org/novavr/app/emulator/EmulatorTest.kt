@@ -9,7 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.novavr.app.pad.Pad
-import org.novavr.app.terminal.TermuxShell
+import org.novavr.app.terminal.TermuxSystem
 import org.novavr.app.theater.TerminalPage
 
 class EmulatorTest {
@@ -58,8 +58,9 @@ class EmulatorTest {
     }
 
     @Test
-    fun `terminal proofs match what sha256sum prints in the script`() {
-        assertEquals("829b990b", TermuxShell.proof("k", "server", "n").take(8))
+    fun `terminal reads links and control keys`() {
+        assertEquals("../lib/a" to "bin/b", TermuxSystem.symlink("../lib/a←./bin/b"))
+        assertNull(TermuxSystem.symlink("broken"))
         assertEquals("\u0003", TerminalPage.controlCode('c'.code))
         assertNull(TerminalPage.controlCode('1'.code))
     }

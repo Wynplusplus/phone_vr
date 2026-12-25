@@ -31,7 +31,7 @@ import org.novavr.app.theater.TheaterActivity
  *  - [share] answers Android's sharing dialog for that one app. It only touches
  *    the dialog that names ShineView, only while "A single app" is selected, and
  *    only picks the chosen app.
- *  - [type] enters a text in that one app, such as a command in Termux.
+ *  - [type] enters a text in that one app.
  *
  * Meanwhile a plain picture for both eyes covers the phone's flat screens.
  * Main thread only.
@@ -42,7 +42,7 @@ class VrLauncher(private val service: NovaAccessibilityService) {
     private var tick: Runnable? = null
 
     /** Answers the dialog that is about to open, choosing the app called [label]. */
-    fun share(label: String, onShared: () -> Unit = {}) {
+    fun share(label: String) {
         cover("Opening $label…", "Home and + = back to this menu")
         val started = SystemClock.uptimeMillis()
         var confirmedAt = 0L
@@ -54,7 +54,6 @@ class VrLauncher(private val service: NovaAccessibilityService) {
             if (state is MirrorState.Active && state.vrVisible) {
                 Log.i(TAG, "shared after ${now - started} ms")
                 uncover()
-                onShared()
                 return@repeatUntilDone true
             }
             if (now - started > SHARE_TIMEOUT_MS) {
@@ -111,26 +110,6 @@ class VrLauncher(private val service: NovaAccessibilityService) {
                 else -> false
             }
         }
-    }
-
-    /**
-     * Opens [packageName], enters [command] there and comes straight back to the menu.
-     * @param onBlocked the app does not take text, e.g. because it asks something first.
-     */
-    fun runIn(packageName: String, command: String, title: String, onBlocked: () -> Unit) {
-        val app = service.packageManager.getLaunchIntentForPackage(packageName) ?: return
-        cover(title, "")
-        service.startActivity(app)
-        // Let the app come to the front first; its previous field may still be reported.
-        handler.postDelayed({
-            type(packageName, command + "\n") { typed ->
-                if (!typed) return@type onBlocked()
-                handler.postDelayed({
-                    service.startActivity(TheaterActivity.intent(service).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    handler.postDelayed(::uncover, SETTLE_MS)
-                }, SETTLE_MS)
-            }
-        }, SETTLE_MS)
     }
 
     fun release() {
@@ -241,7 +220,6 @@ class VrLauncher(private val service: NovaAccessibilityService) {
         private const val TYPE_TIMEOUT_MS = 8_000L
 
         /** A new app may first unpack itself and ask for permissions. */
-        const val FIRST_START_TIMEOUT_MS = 180_000L
         private const val SETTLE_MS = 700L
 
         /** Typing into other apps needs Android 13. */

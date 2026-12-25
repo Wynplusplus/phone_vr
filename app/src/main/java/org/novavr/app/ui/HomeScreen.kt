@@ -148,7 +148,7 @@ fun HomeScreen(
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             BigButton("Enter VR", "Games, YouTube, media, laptop and terminal", R.drawable.ic_vr, onEnterVr)
-            BigButton("Play another app in VR", if (shortcutsOn) "Emulators, Termux and other apps" else "Choose “A single app”, then your emulator", R.drawable.ic_cast) { onStartGame(null) }
+            BigButton("Play another app in VR", if (shortcutsOn) "Emulators and other apps" else "Choose “A single app”, then your emulator", R.drawable.ic_cast) { onStartGame(null) }
             GameRow(onStartGame)
             if (mirrorState is MirrorState.Failed) {
                 Text(mirrorState.message, color = NovaColors.Error, style = MaterialTheme.typography.bodyMedium)
@@ -213,7 +213,7 @@ fun HomeScreen(
             }
             Permission(
                 "Controller shortcuts (recommended)",
-                "Opens games and Termux without taking the phone out, lets the Home button recentre, resize and leave them, and the mouse or controller click in them. Without it, Home closes the game. In Accessibility, choose “ShineView controller shortcuts”. " +
+                "Opens other apps without taking the phone out, lets the Home button recentre, resize and leave them, and the mouse or controller click in them. Without it, Home closes the game. In Accessibility, choose “ShineView controller shortcuts”. " +
                     "If the switch is greyed out: App info → ⋮ → Allow restricted settings.",
                 shortcutsOn,
             ) { context.startActivity(NovaAccessibilityService.settingsIntent()) }
@@ -235,14 +235,14 @@ fun HomeScreen(
         SectionCard("Good to know") {
             Text(
                 "• Laptop: start “ShineView Laptop” there, then open Laptop in VR.\n" +
-                    "• Terminal: shows Termux's command line in VR.\n" +
+                    "• Terminal: a Linux command line with Termux's programs, built in.\n" +
                     "• NewPipe: Share a video → ShineView plays it in VR.\n" +
                     "• Look away from the screen for 3 seconds to recentre it.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
         Text(
-            "Version ${BuildConfig.VERSION_NAME} · GPL-3.0 · Built on NovaVR, Google Cardboard, NewPipe Extractor, LibretroDroid, libretro cores and Termux's terminal",
+            "Version ${BuildConfig.VERSION_NAME} · GPL-3.0 · Built on NovaVR, Google Cardboard, NewPipe Extractor, LibretroDroid, libretro cores and Termux",
             style = MaterialTheme.typography.bodySmall,
             color = NovaColors.TextSecondary,
         )

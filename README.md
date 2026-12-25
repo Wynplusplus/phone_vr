@@ -58,12 +58,20 @@ where you stopped.
 
 ## Terminal
 
-Shows the command line of [Termux](https://termux.dev), which has to be
-installed. Press A once to connect: ShineView types a small script
-(`app/src/main/assets/termux-connect.sh`) into Termux, which connects back over a
-port only the phone itself can reach. Both sides prove that they know the same
-random key. Without "Controller shortcuts", paste the command as the page
-explains. The shell keeps running while you do something else in ShineView.
+A Linux command line with [Termux](https://termux.dev)'s programs, built in: the
+Termux app is not needed. The first start unpacks the base system (some seconds).
+`pkg install python` and the like then work as in Termux, with the same packages.
+Programs keep running while you do something else in ShineView.
+
+The files live in ShineView's own folder: uninstalling ShineView deletes them, and
+they are separate from an installed Termux app. `~/downloads` is the phone's
+Download folder; Android lets ShineView create files there, but hides most files
+of other apps. Commands that talk to the Termux app or its add-ons
+(`termux-open`, Termux:API) do not work.
+
+How it works: `TermuxSystem.kt` unpacks Termux's official bootstrap archive and
+starts its shell through [proot](https://github.com/termux/proot), which shows
+ShineView's folder under Termux's usual path.
 
 Y types, A is Enter, the arrows find earlier commands, X is Ctrl+C, L is Tab,
 ZL / ZR scroll, B returns to the menu. A keyboard works directly; Ctrl+Alt+M
@@ -107,17 +115,23 @@ laptop's certificate when pairing, so pair on a network you trust.
 
 ## Build
 
-`tools/fetch-cores.sh && ./gradlew assembleStandardRelease` with JDK 21, Android
-platform 37 and NDK 29. The script downloads seven emulator cores as the
+`tools/fetch-cores.sh && tools/fetch-terminal.sh && ./gradlew assembleStandardRelease`
+with JDK 21, Android platform 37 and NDK 29. The first script downloads seven emulator cores as the
 [Lemuroid project](https://github.com/Swordfish90/LemuroidCores/tree/1.17.0)
 publishes them, and builds Supafaust and BlastEm from source, because the more
 common cores for those consoles forbid commercial use.
 
-`tools/fetch-apps.sh && ./gradlew assembleFullRelease` builds the all-in-one
-version. It also carries the unmodified official APKs of
-[Termux 0.118.3](https://github.com/termux/termux-app/tree/v0.118.3) and
-[Lemuroid 1.17.0](https://github.com/Swordfish90/Lemuroid/tree/1.17.0), both
-GPL-3.0, and offers to install them on ShineView's start page. Signing
+`tools/fetch-terminal.sh` downloads Termux's
+[bootstrap archive](https://github.com/termux/termux-packages/releases) and its
+packages of proot (GPL-2.0), libtalloc (LGPL-3.0) and libandroid-shmem
+(BSD-3-Clause). The build recipes and sources of everything in the archive are in
+[termux-packages](https://github.com/termux/termux-packages). For the Android
+emulator, run it with `x86_64` and build with `-Pabis=x86_64`.
+
+`tools/fetch-apps.sh && ./gradlew assembleFullRelease` builds a version that also
+carries the unmodified official APK of
+[Lemuroid 1.17.0](https://github.com/Swordfish90/Lemuroid/tree/1.17.0) (GPL-3.0)
+and offers to install it on ShineView's start page. Signing
 uses `keystore.properties`; keep that file and `shineview.jks`, since updates
 must be signed with the same key.
 

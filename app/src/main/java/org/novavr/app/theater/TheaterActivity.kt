@@ -182,7 +182,6 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         if (intent.action == ACTION_FIT) push(FitPage(this))
         if (intent.action == ACTION_TYPE) typeInGame()
         if (intent.action == ACTION_GAMES) push(GamesPage(this))
-        if (intent.action == ACTION_TERMINAL) push(TerminalPage(this))
         handleShare(intent)
     }
 
@@ -191,7 +190,6 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         if (intent.action == ACTION_FIT && pages.lastOrNull() !is FitPage) push(FitPage(this))
         if (intent.action == ACTION_TYPE) typeInGame()
         if (intent.action == ACTION_GAMES) { while (pages.size > 1) pop(); push(GamesPage(this)) }
-        if (intent.action == ACTION_TERMINAL && pages.lastOrNull() !is TerminalPage) push(TerminalPage(this))
         handleShare(intent)
     }
 
@@ -285,9 +283,9 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         session.setLayers(content = page.showsContent, panel = page.showsPanel)
     }
 
-    override fun startGame(packageName: String?, command: String?, onTyped: () -> Unit) {
+    override fun startGame(packageName: String?) {
         endGame() // Android shares one app per session.
-        GameApps(this).choose(this, packageName, command, onTyped)
+        GameApps(this).choose(this, packageName)
         finish()
     }
 
@@ -466,8 +464,6 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         private const val ACTION_FIT = "org.shineview.app.FIT"
         private const val ACTION_TYPE = "org.shineview.app.TYPE"
         private const val ACTION_GAMES = "org.shineview.app.GAMES"
-        private const val ACTION_TERMINAL = "org.shineview.app.TERMINAL"
-        fun terminalIntent(context: Context) = intent(context).setAction(ACTION_TERMINAL)
         fun typeIntent(context: Context) = intent(context).setAction(ACTION_TYPE)
         fun gamesIntent(context: Context) = intent(context).setAction(ACTION_GAMES)
         fun fitIntent(context: Context) = intent(context).setAction(ACTION_FIT)

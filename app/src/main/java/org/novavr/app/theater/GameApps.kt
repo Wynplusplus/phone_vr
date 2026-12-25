@@ -54,9 +54,8 @@ class GameApps(context: Context) {
      * Opens Android's "which app?" dialog. The chosen app is put right behind
      * it, so that it is the first one offered instead of far down the list.
      * With "Controller shortcuts" on, ShineView answers the dialog itself.
-     * @param command typed into the app once it is shown.
      */
-    fun choose(activity: Activity, packageName: String?, command: String? = null, onTyped: () -> Unit = {}) {
+    fun choose(activity: Activity, packageName: String?) {
         val ask = if (ScreenMirrorService.isSupported && ScreenMirrorService.canShowOverlay(activity)) {
             Intent(activity, ShareActivity::class.java)
         } else {
@@ -68,13 +67,7 @@ class GameApps(context: Context) {
             )
         val game = packageName?.let(app.packageManager::getLaunchIntentForPackage)
         if (packageName != null && game != null) {
-            VrLauncher.current?.let { launcher ->
-                launcher.share(name(packageName)) {
-                    if (command != null) {
-                        launcher.type(packageName, command + "\n", VrLauncher.FIRST_START_TIMEOUT_MS) { if (it) onTyped() }
-                    }
-                }
-            }
+            VrLauncher.current?.share(name(packageName))
         }
         activity.startActivities(listOfNotNull(game, ask).toTypedArray())
     }

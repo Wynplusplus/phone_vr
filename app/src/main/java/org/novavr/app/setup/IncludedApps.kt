@@ -96,7 +96,6 @@ class IncludedApps(context: Context) {
         const val TAG = "ShineView-Setup"
         const val FOLDER = "apps"
         val KNOWN = listOf(
-            App("com.termux", "Termux 0.118.3", "Linux command line, for the Terminal page.", "github.com/termux/termux-app"),
             App("com.swordfish.lemuroid", "Lemuroid 1.17.0", "More emulators, for example PSP and DS.", "github.com/Swordfish90/Lemuroid"),
         )
     }

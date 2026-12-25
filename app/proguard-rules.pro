@@ -13,3 +13,6 @@
 
 # LibretroDroid reads these classes from native code.
 -keep class com.swordfish.libretrodroid.** { *; }
+
+# Called from native code.
+-keep class com.termux.terminal.JNI { *; }
