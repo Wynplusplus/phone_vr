@@ -94,6 +94,37 @@ Home and + (or Ctrl+Alt+M) opens the menu and pauses the game; **Resume**
 continues it without taking the phone out. X ends it. Locking the phone also
 ends the session.
 
+## Floating windows
+
+**Apps** in the VR menu opens any app as a window that floats in front of you. Up to four
+stay open side by side; look at a window to use it. They keep running while you
+watch a video or play a console game.
+
+Android only lets its own shell user do this, so it needs the free helper app
+[Shizuku](https://shizuku.rikka.app/) (no root). Set it up once on ShineView's start
+page under **Home screen and windows**. Shizuku has to be started again after every
+restart of the phone. Without it, apps still open full screen as before.
+
+| Controller | In a window |
+|---|---|
+| Left stick, A | Move the pointer, tap (hold to drag) |
+| Up / Down | Scroll |
+| L / R | Previous / next window |
+| ZL / ZR | Size |
+| Y | Type |
+| B | Back in the app |
+| X or + | Window menu: open another app, shape, close, game controller mode |
+
+In **Game controller** mode the app gets the bare controller; − and + together open
+the window menu. Protected video (Netflix and the like) stays black. Before Android 15, the
+controller can briefly slip away from ShineView in this mode.
+
+## Home screen
+
+ShineView can replace the phone's home screen: all apps, search, favourites (hold an
+icon) and a large **Enter VR** button. Turn it on under **Home screen and windows**.
+Pressing Home in VR then returns to VR; press it twice to get to the phone.
+
 ## Keyboard and mouse
 
 Pair them over Bluetooth or use a USB-C adapter.

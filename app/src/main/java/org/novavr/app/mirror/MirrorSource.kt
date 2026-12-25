@@ -67,6 +67,7 @@ class MirrorSource(handler: Handler) {
     }
 
     /** GL thread: binds the stream to [textureId] in the current context. */
+    @Synchronized
     fun attach(textureId: Int) {
         if (released || attached) return
         surfaceTexture.attachToGLContext(textureId)
@@ -74,6 +75,7 @@ class MirrorSource(handler: Handler) {
     }
 
     /** GL thread: unbinds from the current context (before it is destroyed). */
+    @Synchronized
     fun detach() {
         if (!attached) return
         attached = false
@@ -85,6 +87,7 @@ class MirrorSource(handler: Handler) {
      * ones (lowest latency), and writes the texture transform to [outMatrix].
      * Returns true when a frame is available to draw.
      */
+    @Synchronized
     fun latchLatest(outMatrix: FloatArray): Boolean {
         if (!attached || released) return false
         val pending = pendingFrames.getAndSet(0)
@@ -99,7 +102,8 @@ class MirrorSource(handler: Handler) {
         return hasFrame
     }
 
-    /** Service thread, after the renderer has detached. */
+    /** Any thread. */
+    @Synchronized
     fun release() {
         if (released) return
         released = true

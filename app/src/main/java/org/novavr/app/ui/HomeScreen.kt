@@ -61,7 +61,12 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.novavr.app.emulator.GameLibrary
+import org.novavr.app.input.shizuku.ShizukuManager
+import org.novavr.app.input.shizuku.ShizukuStatus
+import org.novavr.app.launcher.HomeActivity
+import org.novavr.app.theater.WindowSetupPage
 import org.novavr.app.media.MediaLibrary
 import org.novavr.app.BuildConfig
 import org.novavr.app.R
@@ -120,7 +125,15 @@ fun HomeScreen(
     val askMedia = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         mediaAllowed = media.allowed(audio = false) && media.allowed(audio = true)
     }
+    var isHome by remember { mutableStateOf(HomeActivity.isHomeApp(context)) }
+    val askHome = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        isHome = HomeActivity.isHomeApp(context)
+    }
+    val shizuku by ShizukuManager.status.collectAsStateWithLifecycle()
     LifecycleResumeEffect(Unit) {
+        ShizukuManager.init(context)
+        ShizukuManager.refresh()
+        isHome = HomeActivity.isHomeApp(context)
         gameFolder = library.folder
         mediaAllowed = media.allowed(audio = false) && media.allowed(audio = true)
         overlayAllowed = Settings.canDrawOverlays(context)
@@ -230,6 +243,28 @@ fun HomeScreen(
                 OutlinedButton(onClick = onAdvanced, modifier = Modifier.weight(1f)) { Text("Advanced") }
             }
             TextButton(onClick = onSensorTest) { Text("Motion sensor test") }
+        }
+
+        SectionCard("Home screen and windows") {
+            Permission(
+                "Use ShineView as home screen", "Pressing Home then shows ShineView with all your apps. You can switch back here at any time.",
+                isHome, on = "On ✓",
+            ) { askHome.launch(HomeActivity.chooseIntent(context)) }
+            if (isHome) TextButton(onClick = { askHome.launch(HomeActivity.chooseIntent(context)) }) { Text("Use another home screen") }
+            Permission(
+                "Floating windows in VR",
+                when (shizuku) {
+                    ShizukuStatus.NotInstalled -> "Opens several apps side by side in VR. Needs the free helper app Shizuku: install it first."
+                    ShizukuStatus.PermissionRequired, ShizukuStatus.PermissionDenied -> "Shizuku is running. Allow ShineView to use it."
+                    else -> "Open Shizuku and start it with “Wireless debugging”. Needed again after every restart of the phone."
+                },
+                shizuku.authorized, on = "Ready ✓",
+                off = when (shizuku) {
+                    ShizukuStatus.NotInstalled -> "Install"
+                    ShizukuStatus.PermissionRequired, ShizukuStatus.PermissionDenied -> "Allow"
+                    else -> "Open"
+                },
+            ) { (context as? android.app.Activity)?.let { WindowSetupPage.openShizuku(it, shizuku) } }
         }
 
         SectionCard("Good to know") {

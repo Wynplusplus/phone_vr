@@ -23,6 +23,9 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
+/** A floating window: [degrees] to the right of straight ahead, [scale] relative to the virtual screen's height. */
+class WindowPlacement(val source: MirrorSource, val degrees: Float, val scale: Float, val focused: Boolean)
+
 /**
  * Scene renderer for VR mode, running on the [GLSurfaceView] GL thread.
  *
@@ -81,6 +84,21 @@ internal class VRRenderer(
 
     @Volatile
     var showPanel = true
+    /** Floating windows; while there are any, the panel only shows with [showPanel]. Any thread. */
+    @Volatile
+    var windows: List<WindowPlacement> = emptyList()
+
+    /** Where the user looks, in degrees to the right of straight ahead. */
+    @Volatile
+    var gazeDegrees = 0f
+        private set
+    private class WindowTexture(val source: MirrorSource, val name: Int) {
+        val texture = ScreenTexture(target = GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
+    }
+    private val windowTextures = HashMap<MirrorSource, WindowTexture>()
+    private var frameWindows: List<WindowPlacement> = emptyList()
+    private val windowRotation = FloatArray(16)
+    private val windowView = FloatArray(16)
     private val panelTexture = ScreenTexture(target = GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
     private var panelTextureName = 0
     private var lookedAwaySinceNs = 0L
@@ -126,11 +144,11 @@ internal class VRRenderer(
         Matrix.multiplyMM(viewProjection, 0, projection, 0, eyeView, 0)
         if (settings.showEnvironment) environment.draw(viewProjection)
         val content = if (mirrorSource != null) mirrorTexture else testPattern
-        virtualScreen.draw(viewProjection, content)
+        if (frameWindows.isEmpty()) virtualScreen.draw(viewProjection, content) else drawWindows()
         if (panelSource != null && showPanel && panelTexture.isValid) {
             virtualScreen.drawOverlay(viewProjection, panelTexture)
         }
-        cursorSnapshot?.let { cursor ->
+        if (frameWindows.isEmpty() || showPanel) cursorSnapshot?.let { cursor ->
             if (panelSource != null) {
                 fitted[0] = virtualScreen.widthMeters
                 fitted[1] = virtualScreen.heightMeters
@@ -147,6 +165,37 @@ internal class VRRenderer(
             GLES30.glDisable(GLES30.GL_DEPTH_TEST)
             eyeMarkers.draw(eye, eyeProjection)
             GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        }
+    }
+
+    private fun drawWindows() {
+        for (window in frameWindows) {
+            val texture = windowTextures[window.source]?.texture ?: continue
+            Matrix.setRotateM(windowRotation, 0, -window.degrees, 0f, 1f, 0f)
+            val height = virtualScreen.heightMeters * window.scale
+            val width = height * window.source.aspect
+            val distance = virtualScreen.distanceMeters
+            virtualScreen.drawWindow(viewProjection, texture, windowRotation, width, height, distance, window.focused)
+            val cursor = cursorSnapshot
+            if (window.focused && !showPanel && cursor != null) {
+                Matrix.multiplyMM(windowView, 0, viewProjection, 0, windowRotation, 0)
+                cursorRenderer.draw(windowView, cursor, frameNanos, width, height, distance)
+                GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+            }
+        }
+    }
+
+    /** Takes the newest picture of every window, and drops closed ones. */
+    private fun latchWindows() {
+        frameWindows = windows
+        val gone = windowTextures.keys.filter { source -> frameWindows.none { it.source === source } }
+        for (source in gone) windowTextures.remove(source)?.let { source.detach(); GlUtil.deleteTexture(it.name) }
+        for (window in frameWindows) {
+            val entry = windowTextures.getOrPut(window.source) {
+                WindowTexture(window.source, GlUtil.createExternalTexture()).also { window.source.attach(it.name) }
+            }
+            entry.texture.id = if (window.source.latchLatest(entry.texture.texMatrix)) entry.name else 0
+            entry.texture.aspect = window.source.aspect
         }
     }
 
@@ -215,8 +264,10 @@ internal class VRRenderer(
             panelTexture.aspect = panelSource.aspect
         }
         cursorSnapshot = cursorSource?.invoke()
+        latchWindows()
         headTracker.getHeadView(predictionNanos, headView)
-        if (settings.autoRecenter && !calibrationMode) detectLookingAway()
+        gazeDegrees = Math.toDegrees(kotlin.math.atan2(-headView[2], headView[10]).toDouble()).toFloat()
+        if (settings.autoRecenter && !calibrationMode && frameWindows.size < 2) detectLookingAway()
         stereo.render(eyeDrawer)
         if (flickerLog) logBlackFrames()
         trackFrameRate()
@@ -257,6 +308,8 @@ internal class VRRenderer(
         if (!glInitialized) return
         mirrorSource?.detach()
         panelSource?.detach()
+        windowTextures.values.forEach { it.source.detach(); GlUtil.deleteTexture(it.name) }
+        windowTextures.clear()
         GlUtil.deleteTexture(panelTextureName)
         panelTextureName = 0
         panelTexture.id = 0
@@ -287,6 +340,8 @@ internal class VRRenderer(
         // in which case attaching to the new context will report the error.
         runCatching { mirrorSource?.detach() }
         runCatching { panelSource?.detach() }
+        windowTextures.values.forEach { runCatching { it.source.detach() } }
+        windowTextures.clear()
         panelTextureName = 0
         panelTexture.id = 0
         mirrorTextureName = 0

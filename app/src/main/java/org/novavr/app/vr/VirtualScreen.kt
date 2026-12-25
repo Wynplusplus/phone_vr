@@ -63,6 +63,7 @@ internal class VirtualScreen {
         val uScreenSize = GLES30.glGetUniformLocation(id, "uScreenSize")
         val uContentSize = GLES30.glGetUniformLocation(id, "uContentSize")
         val uCornerRadius = GLES30.glGetUniformLocation(id, "uCornerRadius")
+        val uBezel = GLES30.glGetUniformLocation(id, "uBezel")
         val uOverlay = GLES30.glGetUniformLocation(id, "uOverlay")
         val uTexture = GLES30.glGetUniformLocation(id, "uTexture")
     }
@@ -82,6 +83,8 @@ internal class VirtualScreen {
     private var bezelMeters = 0.02f
 
     private val model = FloatArray(16)
+    private val windowModel = FloatArray(16)
+    private val turned = FloatArray(16)
     private val mvp = FloatArray(16)
     private val fitted = FloatArray(2)
 
@@ -134,6 +137,16 @@ internal class VirtualScreen {
         Matrix.scaleM(model, 0, widthMeters + 2 * bezelMeters, heightMeters + 2 * bezelMeters, 1f)
     }
 
+    /** Draws [content] as a window of its own, turned around the viewer by [rotation]. */
+    fun drawWindow(viewProjection: FloatArray, content: ScreenTexture, rotation: FloatArray, width: Float, height: Float, distance: Float, focused: Boolean) {
+        val bezel = height * WINDOW_BEZEL
+        Matrix.setIdentityM(windowModel, 0)
+        Matrix.translateM(windowModel, 0, 0f, 0f, -distance)
+        Matrix.scaleM(windowModel, 0, width + 2 * bezel, height + 2 * bezel, 1f)
+        Matrix.multiplyMM(turned, 0, rotation, 0, windowModel, 0)
+        draw(viewProjection, content, turned, width, height, bezel, overlay = false, if (focused) FOCUSED else BEZEL)
+    }
+
     /** Draws [content] on the same plane, blended over what is already there. */
     fun drawOverlay(viewProjection: FloatArray, content: ScreenTexture) {
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
@@ -147,22 +160,29 @@ internal class VirtualScreen {
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
     }
 
-    fun draw(viewProjection: FloatArray, content: ScreenTexture, overlay: Boolean = false) {
+    fun draw(viewProjection: FloatArray, content: ScreenTexture, overlay: Boolean = false) =
+        draw(viewProjection, content, model, widthMeters, heightMeters, bezelMeters, overlay, BEZEL)
+
+    private fun draw(
+        viewProjection: FloatArray, content: ScreenTexture, model: FloatArray,
+        width: Float, height: Float, bezel: Float, overlay: Boolean, colour: FloatArray,
+    ) {
         val program = (if (content.target == GLES11Ext.GL_TEXTURE_EXTERNAL_OES) programExternal else program2d)
             ?: return
         Matrix.multiplyMM(mvp, 0, viewProjection, 0, model, 0)
 
-        fitContent(widthMeters, heightMeters, content.aspect, fitted)
+        fitContent(width, height, content.aspect, fitted)
         val contentW = fitted[0]
         val contentH = fitted[1]
 
         GLES30.glUseProgram(program.id)
         GLES30.glUniformMatrix4fv(program.uMvp, 1, false, mvp, 0)
         GLES30.glUniformMatrix4fv(program.uTexMatrix, 1, false, content.texMatrix, 0)
-        GLES30.glUniform2f(program.uQuadSize, widthMeters + 2 * bezelMeters, heightMeters + 2 * bezelMeters)
-        GLES30.glUniform2f(program.uScreenSize, widthMeters, heightMeters)
+        GLES30.glUniform2f(program.uQuadSize, width + 2 * bezel, height + 2 * bezel)
+        GLES30.glUniform2f(program.uScreenSize, width, height)
         GLES30.glUniform2f(program.uContentSize, contentW, contentH)
-        GLES30.glUniform1f(program.uCornerRadius, bezelMeters * 2.5f)
+        GLES30.glUniform1f(program.uCornerRadius, bezel * 2.5f)
+        GLES30.glUniform3f(program.uBezel, colour[0], colour[1], colour[2])
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(content.target, if (content.isValid) content.id else 0)
         GLES30.glUniform1i(program.uTexture, 0)
@@ -183,6 +203,9 @@ internal class VirtualScreen {
 
     companion object {
         private const val METERS_PER_INCH = 0.0254f
+        private const val WINDOW_BEZEL = 0.018f
+        private val BEZEL = floatArrayOf(0.07f, 0.08f, 0.10f)
+        private val FOCUSED = floatArrayOf(0.54f, 0.64f, 1f)
 
         /**
          * Largest rectangle with [contentAspect] (width / height) that fits in
@@ -228,6 +251,7 @@ uniform vec2 uQuadSize;     // screen + bezel, metres
 uniform vec2 uScreenSize;   // screen area, metres
 uniform vec2 uContentSize;  // fitted content, metres
 uniform float uCornerRadius;
+uniform vec3 uBezel;
 uniform float uOverlay;     // 1: premultiplied layer without bezel
 out vec4 fragColor;
 
@@ -261,9 +285,8 @@ void main() {
         fragColor = tex * inContent.x * inContent.y * inScreen.x * inScreen.y;
         return;
     }
-    vec3 bezel = vec3(0.07, 0.08, 0.10);
     vec3 screen = mix(vec3(0.0), tex.rgb, inContent.x * inContent.y);
-    fragColor = vec4(mix(bezel, screen, inScreen.x * inScreen.y), alpha);
+    fragColor = vec4(mix(uBezel, screen, inScreen.x * inScreen.y), alpha);
 }
 """
         }

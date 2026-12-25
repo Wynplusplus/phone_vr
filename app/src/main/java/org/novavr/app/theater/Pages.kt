@@ -18,6 +18,8 @@ import android.view.KeyEvent
 import org.novavr.app.pad.Pad
 import org.novavr.app.settings.VRSettings
 import org.novavr.app.settings.VRSettingsRepository
+import org.novavr.app.vr.WindowPlacement
+import org.novavr.app.windows.AppWindows
 import kotlin.math.roundToInt
 
 /** What pages may ask of the headset shell. */
@@ -40,6 +42,12 @@ interface TheaterHost {
     /** What a button does outside the pages: recentre, screen size and distance. */
     fun adjust(pad: Pad)
     fun chooseGameFolder()
+    /** Where the user looks, in degrees to the right. */
+    val gazeDegrees: Float
+    /** How wide a floating window looks, in degrees. */
+    fun windowDegrees(aspect: Float, scale: Float): Float
+    /** To the phone's home screen. */
+    fun leaveVr()
 }
 
 /** One in-headset screen. All calls on the main thread. */
@@ -47,6 +55,8 @@ abstract class Page(protected val host: TheaterHost) {
     /** The page shows [TheaterHost.content] behind its panel. */
     open val showsContent = false
     open val showsPanel = true
+    /** Floating app windows, shown instead of the virtual screen. */
+    open val windows: List<WindowPlacement> = emptyList()
     open fun onShow() = Unit
     /** Covered by another page, or VR paused. */
     open fun onHide() = Unit
@@ -81,12 +91,14 @@ abstract class Page(protected val host: TheaterHost) {
 
 class HomePage(host: TheaterHost) : Page(host) {
     private val tiles = listOf(
-        Triple("Games", "Console games, emulators, apps", { h: TheaterHost -> GamesPage(h) }),
+        Triple("Games", "Console games, emulators", { h: TheaterHost -> GamesPage(h) }),
         Triple("YouTube", "Search and watch, no account", ::YouTubePage),
         Triple("My media", "Videos and music on this phone", { h: TheaterHost -> MediaPage(h) }),
+        Triple("Apps", "Any app, in floating windows", { h: TheaterHost -> GamesPage(h, all = true) }),
         Triple("Laptop", "Mirror your computer's screen", ::LaptopPage),
         Triple("Terminal", "Linux command line", ::TerminalPage),
         Triple("Settings", "Screen size, focus and lenses", ::SettingsPage),
+        Triple("Phone", "Leave VR, to the home screen", null),
     )
     private var focus = 0
 
@@ -94,14 +106,14 @@ class HomePage(host: TheaterHost) : Page(host) {
         p.background()
         p.frame("ShineView", "A  Open     Y  Recentre     L / R  Screen size     ZL / ZR  Distance")
         tiles.forEachIndexed { i, (title, subtitle) ->
-            val w = 376f
-            val x = 56f + i % COLUMNS * (w + 20f)
+            val w = 280f
+            val x = 50f + i % COLUMNS * (w + 20f)
             val y = 130f + i / COLUMNS * 252f
             p.box(x, y, w, 226f, if (i == focus) Painter.CARD_FOCUS else Painter.CARD)
             if (i == focus) p.focusRing(x, y, w, 226f)
             p.target(x, y, w, 226f, hover = { focus = i }) { focus = i; onPad(Pad.CONFIRM) }
-            p.text(title, x + 32f, y + 100f, 52f, bold = true, maxWidth = w - 60f)
-            p.paragraph(subtitle, x + 32f, y + 152f, 29f, Painter.DIM, maxWidth = w - 60f, maxLines = 2)
+            p.text(title, x + 26f, y + 96f, 46f, bold = true, maxWidth = w - 40f)
+            p.paragraph(subtitle, x + 26f, y + 146f, 28f, Painter.DIM, maxWidth = w - 40f, maxLines = 2)
         }
     }
 
@@ -111,7 +123,7 @@ class HomePage(host: TheaterHost) : Page(host) {
             Pad.RIGHT -> if (focus % COLUMNS < COLUMNS - 1) focus++
             Pad.UP -> if (focus >= COLUMNS) focus -= COLUMNS
             Pad.DOWN -> if (focus < COLUMNS) focus += COLUMNS
-            Pad.CONFIRM -> host.push(tiles[focus].third(host))
+            Pad.CONFIRM -> tiles[focus].third?.let { host.push(it(host)) } ?: host.leaveVr()
             Pad.SEARCH -> host.push(YouTubePage(host))
             Pad.MENU -> host.push(SettingsPage(host))
             Pad.BACK -> return true // leave through the phone, not by accident
@@ -121,7 +133,7 @@ class HomePage(host: TheaterHost) : Page(host) {
     }
 
     private companion object {
-        const val COLUMNS = 3
+        const val COLUMNS = 4
     }
 }
 
@@ -138,11 +150,13 @@ class GamesPage(host: TheaterHost, private val all: Boolean = false) : Page(host
     private data object Console : Tile
     private class App(val app: GameApp) : Tile
     private data object Other : Tile
+    private data object Windows : Tile
 
     private val running get() = MirrorStatus.state.value is MirrorState.Active
 
     private fun tiles(): List<Tile> = buildList {
         if (running && !all) add(Resume)
+        if (all && AppWindows.list.isNotEmpty()) add(Windows)
         if (!all) add(Console)
         apps?.forEach { add(App(it)) }
         if (!all) add(Other)
@@ -157,7 +171,10 @@ class GamesPage(host: TheaterHost, private val all: Boolean = false) : Page(host
 
     override fun draw(p: Painter) {
         p.background()
-        p.frame(if (all) "All apps" else "Games", if (running) "A  Open     X  End paused game     B  Back" else "A  Open     B  Back")
+        p.frame(if (all) "Apps" else "Games", if (all) {
+            if (AppWindows.available) "A  Open as floating window     X  Full screen     B  Back"
+            else "A  Open full screen     X  Set up floating windows     B  Back"
+        } else if (running) "A  Open     X  End paused game     B  Back" else "A  Open     B  Back")
         val tiles = tiles()
         if (tiles.isEmpty() || apps == null) return // still loading
         focus = focus.coerceIn(tiles.indices)
@@ -176,17 +193,23 @@ class GamesPage(host: TheaterHost, private val all: Boolean = false) : Page(host
                 Console -> "Console games" to "Built-in emulator"
                 is App -> tile.app.name to tile.app.subtitle
                 Other -> "All apps" to "Any app on the phone"
+                Windows -> "Open windows" to AppWindows.list.joinToString { it.title }
             }
             when (tile) {
                 Resume -> p.text("▶", x + 186f, y + 118f, 96f, Painter.GOOD, align = android.graphics.Paint.Align.CENTER)
                 Console -> drawGamepad(p, x + 186f, y + 78f)
                 is App -> tile.app.icon?.let { p.bitmap(it, x + 130f, y + 22f, 112f, 112f) }
+                Windows -> { p.box(x + 96f, y + 30f, 120f, 78f, Painter.ACCENT, 12f); p.box(x + 156f, y + 58f, 120f, 78f, Painter.TEXT, 12f) }
                 Other -> p.text("+", x + 186f, y + 118f, 110f, Painter.DIM, align = android.graphics.Paint.Align.CENTER)
             }
             val center = android.graphics.Paint.Align.CENTER
             p.text(title, x + 186f, y + 180f, 36f, bold = true, maxWidth = 340f, align = center)
             p.text(subtitle, x + 186f, y + 220f, 26f, Painter.DIM, maxWidth = 340f, align = center)
         }
+    }
+
+    private fun openFullScreen(app: GameApp) {
+        if (VrLauncher.current != null) host.startGame(app.packageName) else host.push(StartGamePage(host, app))
     }
 
     private fun drawGamepad(p: Painter, x: Float, y: Float) {
@@ -208,16 +231,23 @@ class GamesPage(host: TheaterHost, private val all: Boolean = false) : Page(host
             Pad.CONFIRM -> when (val tile = tiles[focus.coerceIn(tiles.indices)]) {
                 Resume -> host.resumeGame()
                 Console -> host.push(LibraryPage(host))
-                is App -> if (running && ScreenMirrorService.sessionApp == tile.app.packageName) {
+                Windows -> host.push(WindowsPage(host))
+                is App -> if (all && AppWindows.available) {
+                    host.push(WindowsPage(host, open = tile.app))
+                } else if (running && ScreenMirrorService.sessionApp == tile.app.packageName) {
                     host.resumeGame()
-                } else if (VrLauncher.current != null) {
-                    host.startGame(tile.app.packageName)
                 } else {
-                    host.push(StartGamePage(host, tile.app))
+                    openFullScreen(tile.app)
                 }
                 Other -> host.push(GamesPage(host, all = true))
             }
-            Pad.SEARCH -> if (running) host.endGame()
+            Pad.SEARCH -> if (!all) {
+                if (running) host.endGame()
+            } else if (!AppWindows.available) {
+                host.push(WindowSetupPage(host))
+            } else {
+                (tiles[focus.coerceIn(tiles.indices)] as? App)?.let { openFullScreen(it.app) }
+            }
             else -> return false
         }
         return true

@@ -201,6 +201,19 @@ class VRSession(
         renderer.showPanel = panel
     }
 
+    fun setWindows(windows: List<WindowPlacement>) {
+        renderer.windows = windows
+    }
+
+    val gazeDegrees get() = renderer.gazeDegrees
+
+    /** Width of the virtual screen as seen by the user, for a window of this [aspect] and [scale]. */
+    fun windowDegrees(aspect: Float, scale: Float): Float {
+        val s = settingsRepository.current
+        val screenHeight = s.screenDiagonalInches * 0.0254f / kotlin.math.sqrt(1f + (16f / 9f) * (16f / 9f))
+        return 2 * Math.toDegrees(kotlin.math.atan(screenHeight * scale * aspect / 2 / s.screenDistanceMeters).toDouble()).toFloat()
+    }
+
     fun toggleDisplayMode() =
         settingsRepository.update { it.copy(displayMode = it.displayMode.toggled()) }
 

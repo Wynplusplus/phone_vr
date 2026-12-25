@@ -45,9 +45,11 @@ import org.novavr.app.mirror.ScreenMirrorService
 import org.novavr.app.novaApp
 import org.novavr.app.pad.Pad
 import org.novavr.app.pad.PadAxes
+import org.novavr.app.launcher.HomeActivity
 import org.novavr.app.pad.PadMappings
 import org.novavr.app.pad.keyboardPad
 import org.novavr.app.vr.VRSession
+import org.novavr.app.windows.AppWindows
 import org.novavr.app.youtube.YouTube
 
 /** The headset shell: menu, YouTube and laptop screen, entirely driven by a controller. */
@@ -111,6 +113,7 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         super.onCreate(savedInstanceState)
         configureWindow()
         mappings = PadMappings(this)
+        AppWindows.init(this)
         panel = Panel()
         contentThread = HandlerThread("ShineView-Content").apply { start() }
         content = MirrorSource(Handler(contentThread.looper)).apply { setBufferSize(1920, 1080) }
@@ -220,6 +223,7 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
     override fun onResume() {
         super.onResume()
         visible = true
+        inFront = true
         NovaAccessibilityService.keyFilter = homeFilter
         session.resume()
         hideSystemBars()
@@ -229,6 +233,8 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
 
     override fun onPause() {
         visible = false
+        leftAt = android.os.SystemClock.uptimeMillis()
+        inFront = false
         if (NovaAccessibilityService.keyFilter === homeFilter) NovaAccessibilityService.keyFilter = null
         main.removeCallbacks(repeat)
         axes.reset()
@@ -250,6 +256,7 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) hideSystemBars()
+        else if (visible) main.postDelayed({ if (visible && !hasWindowFocus()) AppWindows.keepFocus() }, 200)
         if (hasFocus && mouseUsed) session.glView.requestPointerCapture()
     }
 
@@ -279,8 +286,18 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
     override fun invalidate() {
         val page = pages.lastOrNull() ?: return
         targets = if (page.showsPanel) panel.render(page::draw) else emptyList()
-        cursor.configure(enabled = page.showsPanel, autoHideSeconds = CURSOR_HIDE_SECONDS)
+        cursor.configure(enabled = page.showsPanel || page.wantsPointer, autoHideSeconds = CURSOR_HIDE_SECONDS)
         session.setLayers(content = page.showsContent, panel = page.showsPanel)
+        session.setWindows(page.windows)
+    }
+
+    override val gazeDegrees get() = session.gazeDegrees
+
+    override fun windowDegrees(aspect: Float, scale: Float) = session.windowDegrees(aspect, scale)
+
+    override fun leaveVr() {
+        startActivity(HomeActivity.intent(this))
+        finish()
     }
 
     override fun startGame(packageName: String?) {
@@ -455,6 +472,12 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
     }
 
     companion object {
+        /** Lets the home screen bring back VR after a stray Home press. */
+        var inFront = false
+            private set
+        var leftAt = 0L
+            private set
+
         private const val REPEAT_DELAY_MS = 420L
         private const val STICK_MS = 16L
         private const val STICK_SPEED = 14f

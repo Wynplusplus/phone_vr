@@ -62,7 +62,8 @@ object ShizukuManager {
     private lateinit var appContext: Context
     private val scope = kotlinx.coroutines.MainScope()
     private var initialized = false
-    private var wantBound = false
+    private val users = HashSet<Any>()
+    private val wantBound get() = users.isNotEmpty()
     private var bound = false
     private var deniedThisSession = false
 
@@ -146,15 +147,16 @@ object ShizukuManager {
         Shizuku.requestPermission(REQUEST_CODE)
     }
 
-    /** Binds the user service while VR input needs it. */
-    fun acquire() {
-        wantBound = true
+    /** Binds the user service while [user] needs it. */
+    fun acquire(user: Any = this) {
+        users += user
         refresh()
     }
 
-    /** Unbinds when VR input stops; Shizuku then ends the service process. */
-    fun release() {
-        wantBound = false
+    /** Unbinds after the last user; Shizuku then ends the service process. */
+    fun release(user: Any = this) {
+        users -= user
+        if (wantBound) return
         if (bound) {
             runCatching { Shizuku.unbindUserService(userServiceArgs, connection, true) }
             bound = false
@@ -179,9 +181,9 @@ object ShizukuManager {
      * [onResult] on the main thread with an error message or null on success.
      */
     fun enableAccessibility(component: ComponentName, onResult: (String?) -> Unit) {
-        val wasWanted = wantBound
         scope.launch {
-            if (injector.value == null) acquire()
+            val token = Any()
+            acquire(token)
             // Wait (event-driven) for the user service to connect.
             val bound = withTimeoutOrNull(5_000) { injector.filterNotNull().first() }
             val error = if (bound == null) {
@@ -189,7 +191,7 @@ object ShizukuManager {
             } else {
                 withInjector { it.enableAccessibilityService(component.flattenToString()) }
             }
-            if (!wasWanted) release()
+            release(token)
             onResult(error)
         }
     }

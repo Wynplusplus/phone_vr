@@ -22,8 +22,8 @@ android {
         applicationId = "org.shineview.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 8
-        versionName = "1.7.0"
+        versionCode = 9
+        versionName = "1.8.0"
 
         // Phones are arm64-v8a. For the emulator: -Pabis=x86_64
         ndk {

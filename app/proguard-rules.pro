@@ -16,3 +16,6 @@
 
 # Called from native code.
 -keep class com.termux.terminal.JNI { *; }
+
+# Shizuku starts this class by name in a process of its own.
+-keep class org.novavr.app.input.shizuku.InjectorUserService { public <init>(...); }
