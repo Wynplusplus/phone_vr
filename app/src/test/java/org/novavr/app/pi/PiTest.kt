@@ -47,7 +47,7 @@ class PiTest {
 
     @Test
     fun `search covers the phone's own network only`() {
-        val hosts = PiConnection.hostsIn(byteArrayOf(192.toByte(), 168.toByte(), 127, 70), 24)
+        val hosts = PiConnection.hostsIn(byteArrayOf(192.toByte(), 168.toByte(), 50, 70), 24)
         assertEquals(253, hosts.size)
         assertTrue("192.168.50.96" in hosts && "192.168.50.70" !in hosts && "192.168.50.255" !in hosts)
         assertEquals(listOf("10.0.0.5"), PiConnection.hostsIn(byteArrayOf(10, 0, 0, 6), 30))
