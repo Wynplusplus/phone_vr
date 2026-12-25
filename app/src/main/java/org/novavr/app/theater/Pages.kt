@@ -14,6 +14,7 @@ import org.novavr.app.mirror.MirrorSource
 import org.novavr.app.mirror.MirrorState
 import org.novavr.app.mirror.MirrorStatus
 import org.novavr.app.mirror.ScreenMirrorService
+import org.novavr.app.pi.PiPairing
 import android.view.KeyEvent
 import org.novavr.app.pad.Pad
 import org.novavr.app.settings.VRSettings
@@ -90,7 +91,10 @@ abstract class Page(protected val host: TheaterHost) {
 }
 
 class HomePage(host: TheaterHost) : Page(host) {
-    private val tiles = listOf(
+    private val paired = PiPairing(host.activity).pi != null
+    private val columns = if (paired) 5 else 4
+    private val tiles = listOfNotNull(
+        if (paired) Triple("Pi", "Your Pi's desktop", { h: TheaterHost -> PiPage(h) }) else null,
         Triple("Games", "Console games, emulators", { h: TheaterHost -> GamesPage(h) }),
         Triple("YouTube", "Search and watch, no account", ::YouTubePage),
         Triple("My media", "Videos and music on this phone", { h: TheaterHost -> MediaPage(h) }),
@@ -106,23 +110,23 @@ class HomePage(host: TheaterHost) : Page(host) {
         p.background()
         p.frame("ShineView", "A  Open     Y  Recentre     L / R  Screen size     ZL / ZR  Distance")
         tiles.forEachIndexed { i, (title, subtitle) ->
-            val w = 280f
-            val x = 50f + i % COLUMNS * (w + 20f)
-            val y = 130f + i / COLUMNS * 252f
+            val w = (1200f - 20f * columns) / columns
+            val x = 50f + i % columns * (w + 20f)
+            val y = 130f + i / columns * 252f
             p.box(x, y, w, 226f, if (i == focus) Painter.CARD_FOCUS else Painter.CARD)
             if (i == focus) p.focusRing(x, y, w, 226f)
             p.target(x, y, w, 226f, hover = { focus = i }) { focus = i; onPad(Pad.CONFIRM) }
-            p.text(title, x + 26f, y + 96f, 46f, bold = true, maxWidth = w - 40f)
-            p.paragraph(subtitle, x + 26f, y + 146f, 28f, Painter.DIM, maxWidth = w - 40f, maxLines = 2)
+            p.text(title, x + 26f, y + 96f, if (paired) 38f else 46f, bold = true, maxWidth = w - 40f)
+            p.paragraph(subtitle, x + 26f, y + 140f, if (paired) 24f else 28f, Painter.DIM, maxWidth = w - 40f, maxLines = 3)
         }
     }
 
     override fun onPad(pad: Pad): Boolean {
         when (pad) {
-            Pad.LEFT -> if (focus % COLUMNS > 0) focus--
-            Pad.RIGHT -> if (focus % COLUMNS < COLUMNS - 1) focus++
-            Pad.UP -> if (focus >= COLUMNS) focus -= COLUMNS
-            Pad.DOWN -> if (focus < COLUMNS) focus += COLUMNS
+            Pad.LEFT -> if (focus % columns > 0) focus--
+            Pad.RIGHT -> if (focus % columns < columns - 1 && focus < tiles.lastIndex) focus++
+            Pad.UP -> if (focus >= columns) focus -= columns
+            Pad.DOWN -> if (focus < columns) focus = (focus + columns).coerceAtMost(tiles.lastIndex)
             Pad.CONFIRM -> tiles[focus].third?.let { host.push(it(host)) } ?: host.leaveVr()
             Pad.SEARCH -> host.push(YouTubePage(host))
             Pad.MENU -> host.push(SettingsPage(host))
@@ -130,10 +134,6 @@ class HomePage(host: TheaterHost) : Page(host) {
             else -> return false
         }
         return true
-    }
-
-    private companion object {
-        const val COLUMNS = 4
     }
 }
 

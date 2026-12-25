@@ -185,6 +185,7 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         if (intent.action == ACTION_FIT) push(FitPage(this))
         if (intent.action == ACTION_TYPE) typeInGame()
         if (intent.action == ACTION_GAMES) push(GamesPage(this))
+        if (intent.action == ACTION_PI) push(PiPage(this))
         handleShare(intent)
     }
 
@@ -193,6 +194,7 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         if (intent.action == ACTION_FIT && pages.lastOrNull() !is FitPage) push(FitPage(this))
         if (intent.action == ACTION_TYPE) typeInGame()
         if (intent.action == ACTION_GAMES) { while (pages.size > 1) pop(); push(GamesPage(this)) }
+        if (intent.action == ACTION_PI && pages.lastOrNull() !is PiPage) { while (pages.size > 1) pop(); push(PiPage(this)) }
         handleShare(intent)
     }
 
@@ -487,6 +489,8 @@ class TheaterActivity : ComponentActivity(), TheaterHost {
         private const val ACTION_FIT = "org.shineview.app.FIT"
         private const val ACTION_TYPE = "org.shineview.app.TYPE"
         private const val ACTION_GAMES = "org.shineview.app.GAMES"
+        /** Straight to the Raspberry Pi's screen. */
+        private const val ACTION_PI = "org.shineview.app.PI"
         fun typeIntent(context: Context) = intent(context).setAction(ACTION_TYPE)
         fun gamesIntent(context: Context) = intent(context).setAction(ACTION_GAMES)
         fun fitIntent(context: Context) = intent(context).setAction(ACTION_FIT)

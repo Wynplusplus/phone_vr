@@ -77,6 +77,16 @@ Y types, A is Enter, the arrows find earlier commands, X is Ctrl+C, L is Tab,
 ZL / ZR scroll, B returns to the menu. A keyboard works directly; Ctrl+Alt+M
 leaves.
 
+## Raspberry Pi
+
+**Pi** in the VR menu shows the desktop of a Raspberry Pi running macOS through
+[ProjectMalum](https://github.com/Cam396/ProjectMalum). Keyboard and mouse are plugged into the Pi.
+The tile appears after pairing once with `tools/pair-pi.sh`, with the phone on USB. The Pi must be on
+the phone's hotspot or the same Wi-Fi; ShineView finds it there and reconnects by itself.
+
+The picture comes over SSH. The phone's key can only start the Pi's view-only screen sender
+(`fbview.sh`, which is not part of this repository), and the Pi is recognised by its own key.
+
 ## Other games and apps
 
 The Games page lists installed emulators, games and Termux, last used first;

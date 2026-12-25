@@ -22,8 +22,8 @@ android {
         applicationId = "org.shineview.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 9
-        versionName = "1.8.0"
+        versionCode = 10
+        versionName = "1.9.0"
 
         // Phones are arm64-v8a. For the emulator: -Pabis=x86_64
         ndk {
@@ -144,6 +144,10 @@ dependencies {
     // Built-in emulator (libretro cores: tools/fetch-cores.sh) and terminal.
     implementation(libs.libretrodroid)
     implementation(libs.termux.terminal)
+
+    // Raspberry Pi screen, over SSH.
+    implementation(libs.jsch)
+
     coreLibraryDesugaring(libs.desugar)
 
     testImplementation(libs.junit)
